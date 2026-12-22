@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { GameListScreen } from "./screens/GameListScreen";
@@ -14,10 +14,17 @@ export function App() {
   const [view, setView] = useState<View>({ kind: "list" });
   const [update, setUpdate] = useState<AvailableUpdate | null>(null);
 
-  // A primeira versão encontrada vale para a sessão: trocar o objeto no meio de
-  // um download perderia o pacote que está sendo baixado.
+  const updating = useRef(false);
+
+  // Anuncia a última versão encontrada, menos no meio de um download ou instalação.
+  // A mesma versão mantém o objeto atual, que pode já ter o pacote baixado.
   const handleUpdateFound = useCallback((found: AvailableUpdate) => {
-    setUpdate((current) => current ?? found);
+    if (updating.current) return;
+    setUpdate((current) => (current?.version === found.version ? current : found));
+  }, []);
+
+  const handleUpdatingChange = useCallback((busy: boolean) => {
+    updating.current = busy;
   }, []);
 
   useEffect(() => {
@@ -54,7 +61,13 @@ export function App() {
         </nav>
       </header>
 
-      {update && <UpdateBanner update={update} />}
+      {update && (
+        <UpdateBanner
+          key={update.version}
+          update={update}
+          onBusyChange={handleUpdatingChange}
+        />
+      )}
 
       <main className="app-main">
         {view.kind === "list" && (

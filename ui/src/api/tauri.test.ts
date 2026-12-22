@@ -3,6 +3,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  allowAnalyses,
   checkForAppUpdate,
   isAnalysisRunning,
   openReleasesPage,
@@ -127,6 +128,13 @@ describe("checkForAppUpdate com autoatualização", () => {
     expect(relaunch).toHaveBeenCalledOnce();
   });
 
+  it("conclui a instalação mesmo se o app não consegue reabrir sozinho", async () => {
+    install.mockResolvedValue();
+    vi.mocked(relaunch).mockRejectedValue(new Error("processo não encontrado"));
+
+    await expect((await availableUpdate()).install!()).resolves.toBeUndefined();
+  });
+
   it("não reabre o app se a instalação falha", async () => {
     install.mockRejectedValue(new Error("sem permissão"));
 
@@ -140,6 +148,7 @@ describe("comandos usados pela atualização", () => {
     ["open_releases_page", openReleasesPage, undefined],
     ["is_analysis_running", isAnalysisRunning, true],
     ["stop_analyses", stopAnalyses, undefined],
+    ["allow_analyses", allowAnalyses, undefined],
   ])("%s", async (command, call, response) => {
     vi.resetAllMocks();
     mockBackend({ [command]: response });

@@ -1,3 +1,4 @@
+use chess_review_core::analyses::AnalysisRegistry;
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::HttpSource;
 use chess_review_core::data_dir::prepare_db;
@@ -6,11 +7,8 @@ use chess_review_core::service::{AppService, ReviewPayload, Settings};
 use chess_review_core::store::{GameRow, ImportReport, Store};
 use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::path::BaseDirectory;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
@@ -20,14 +18,10 @@ use tauri_plugin_opener::OpenerExt;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_ANALYSES_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Sinais de cancelamento das análises em andamento, por partida. A mesma
-/// partida pode ter mais de uma, se o usuário sair da tela e analisar de novo.
-type Cancellations = HashMap<i64, Vec<Arc<AtomicBool>>>;
-
 struct AppState {
     db_path: PathBuf,
     book: OpeningBook,
-    cancellations: Arc<Mutex<Cancellations>>,
+    analyses: AnalysisRegistry,
 }
 
 #[derive(Clone, Serialize)]
@@ -170,19 +164,12 @@ async fn analyse_game(
     state: State<'_, AppState>,
     game_id: i64,
 ) -> Result<ReviewPayload, String> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state
-            .cancellations
-            .lock()
-            .map_err(|_| "erro interno de estado".to_string())?;
-        map.entry(game_id).or_default().push(cancel.clone());
-    }
-
-    let finished = cancel.clone();
+    let running = state.analyses.begin(game_id).map_err(|e| e.to_string())?;
     let db_path = state.db_path.clone();
     let app_for_task = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Primeira variável: só é solta depois que o Stockfish fecha.
+        let running = running;
         let store = open_store(&db_path)?;
         let book = OpeningBook::embedded();
         let svc = AppService::new(&store, &book);
@@ -200,43 +187,30 @@ async fn analyse_game(
             },
         )
         .map_err(|e| e.to_string())?;
-        svc.analyse_game(game_id, &mut engine, cancel, |done, total| {
-            let _ = app.emit(
-                "analysis-progress",
-                ProgressPayload {
-                    game_id,
-                    done,
-                    total,
-                },
-            );
-        })
+        svc.analyse_game(
+            game_id,
+            &mut engine,
+            running.cancel_flag(),
+            |done, total| {
+                let _ = app.emit(
+                    "analysis-progress",
+                    ProgressPayload {
+                        game_id,
+                        done,
+                        total,
+                    },
+                );
+            },
+        )
         .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("erro interno na análise: {e}"));
-
-    if let Ok(mut map) = state.cancellations.lock() {
-        if let Some(flags) = map.get_mut(&game_id) {
-            flags.retain(|flag| !Arc::ptr_eq(flag, &finished));
-            if flags.is_empty() {
-                map.remove(&game_id);
-            }
-        }
-    }
-
-    result?
+    .map_err(|e| format!("erro interno na análise: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn cancel_analysis(state: State<'_, AppState>, game_id: i64) -> Result<(), String> {
-    let map = state
-        .cancellations
-        .lock()
-        .map_err(|_| "erro interno de estado".to_string())?;
-    for flag in map.get(&game_id).into_iter().flatten() {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+fn cancel_analysis(state: State<'_, AppState>, game_id: i64) {
+    state.analyses.cancel(game_id);
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -376,44 +350,25 @@ fn open_releases_page(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn is_analysis_running(state: State<'_, AppState>) -> Result<bool, String> {
-    let map = state
-        .cancellations
-        .lock()
-        .map_err(|_| "erro interno de estado".to_string())?;
-    Ok(!map.is_empty())
+fn is_analysis_running(state: State<'_, AppState>) -> bool {
+    state.analyses.is_running()
 }
 
-/// Cancela todas as análises e espera terminarem. O registro de cada uma só sai
-/// do mapa depois que as posições prontas foram salvas e o Stockfish fechou.
+/// Cancela todas as análises, espera terminarem e recusa novas até
+/// `allow_analyses`, para o instalador encontrar o Stockfish fechado.
 #[tauri::command(rename_all = "snake_case")]
 async fn stop_analyses(state: State<'_, AppState>) -> Result<(), String> {
-    let cancellations = state.cancellations.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let deadline = Instant::now() + STOP_ANALYSES_TIMEOUT;
-        loop {
-            {
-                let map = cancellations
-                    .lock()
-                    .map_err(|_| "erro interno de estado".to_string())?;
-                if map.is_empty() {
-                    return Ok(());
-                }
-                for flag in map.values().flatten() {
-                    flag.store(true, Ordering::Relaxed);
-                }
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "a análise em andamento não parou em {} segundos",
-                    STOP_ANALYSES_TIMEOUT.as_secs()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    })
-    .await
-    .map_err(|e| format!("erro interno ao parar as análises: {e}"))?
+    let analyses = state.analyses.clone();
+    tauri::async_runtime::spawn_blocking(move || analyses.stop_all(STOP_ANALYSES_TIMEOUT))
+        .await
+        .map_err(|e| format!("erro interno ao parar as análises: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Volta a aceitar análises quando a instalação não encerrou o app.
+#[tauri::command(rename_all = "snake_case")]
+fn allow_analyses(state: State<'_, AppState>) {
+    state.analyses.allow_new();
 }
 
 pub fn run() {
@@ -435,7 +390,7 @@ pub fn run() {
             app.manage(AppState {
                 db_path: db.path,
                 book: OpeningBook::embedded(),
-                cancellations: Arc::default(),
+                analyses: AnalysisRegistry::default(),
             });
             Ok(())
         })
@@ -454,7 +409,8 @@ pub fn run() {
             check_remote_release,
             open_releases_page,
             is_analysis_running,
-            stop_analyses
+            stop_analyses,
+            allow_analyses
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o aplicativo Tauri");

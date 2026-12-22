@@ -171,7 +171,11 @@ export interface AvailableUpdate {
   notes: string | null;
   /** Ausentes quando `can_self_update` é false. */
   download?: (onProgress: (percent: number | null) => void) => Promise<void>;
-  /** Windows: o app encerra durante a chamada. Linux: chama relaunch() ao terminar. */
+  /**
+   * Windows: o app encerra durante a chamada. Linux: chama relaunch() ao terminar.
+   * Se a promessa resolve com o app ainda aberto, a atualização está instalada e
+   * só falta fechar e abrir o app.
+   */
   install?: () => Promise<void>;
 }
 
@@ -219,7 +223,11 @@ export async function checkForAppUpdate(): Promise<UpdateCheck> {
         download: (onProgress) => downloadWithProgress(found, onProgress),
         install: async () => {
           await found.install();
-          await relaunch();
+          try {
+            await relaunch();
+          } catch {
+            // A versão nova já está gravada: falta só fechar e abrir o app.
+          }
         },
       },
     };
@@ -236,6 +244,11 @@ export function isAnalysisRunning(): Promise<boolean> {
   return invoke<boolean>("is_analysis_running");
 }
 
+/** Em sucesso, o app recusa novas análises até `allowAnalyses`. */
 export function stopAnalyses(): Promise<void> {
   return invoke<void>("stop_analyses");
+}
+
+export function allowAnalyses(): Promise<void> {
+  return invoke<void>("allow_analyses");
 }

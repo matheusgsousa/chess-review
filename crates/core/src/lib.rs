@@ -1,3 +1,4 @@
+pub mod analyses;
 pub mod book;
 pub mod chesscom;
 pub mod classify;

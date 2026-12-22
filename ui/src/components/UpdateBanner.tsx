@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  allowAnalyses,
   isAnalysisRunning,
   openReleasesPage,
   stopAnalyses,
@@ -13,13 +14,16 @@ type Phase =
   | { kind: "confirming" }
   | { kind: "downloading"; percent: number | null }
   | { kind: "installing" }
+  | { kind: "installed" }
   | { kind: "error"; message: string };
 
 interface UpdateBannerProps {
   update: AvailableUpdate;
+  /** Avisa quando um download ou instalação começa e termina. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
-export function UpdateBanner({ update }: UpdateBannerProps) {
+export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [releasesError, setReleasesError] = useState<string | null>(null);
   /** O pacote baixado continua pronto enquanto o app estiver aberto. */
@@ -38,6 +42,8 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
   /** `confirmed`: o usuário já aceitou interromper a análise em andamento. */
   async function handleUpdate(confirmed: boolean) {
     if (!download || !install) return;
+    const reusedPackage = downloaded.current;
+    onBusyChange?.(true);
     setPhase({ kind: "preparing" });
     try {
       if (!confirmed && (await isAnalysisRunning())) {
@@ -46,7 +52,12 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
       }
       if (!downloaded.current) {
         setPhase({ kind: "downloading", percent: null });
-        await download((percent) => setPhase({ kind: "downloading", percent }));
+        await download((percent) =>
+          // Um evento atrasado não pode trocar a tela seguinte ao download.
+          setPhase((current) =>
+            current.kind === "downloading" ? { kind: "downloading", percent } : current,
+          ),
+        );
         downloaded.current = true;
         // Uma análise pode ter começado durante o download.
         if (!confirmed && (await isAnalysisRunning())) {
@@ -55,14 +66,23 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
         }
       }
       setPhase({ kind: "installing" });
-      await stopAnalyses();
-      // No Windows o processo encerra dentro de install(): nada depois daqui é garantido.
-      await install();
+      try {
+        await stopAnalyses();
+        // Se um pacote já reaproveitado falhar, a próxima tentativa baixa outro.
+        downloaded.current = !reusedPackage;
+        // No Windows o processo encerra dentro de install(): nada depois daqui é garantido.
+        await install();
+      } finally {
+        await allowAnalyses();
+      }
+      setPhase({ kind: "installed" });
     } catch (err) {
       setPhase({
         kind: "error",
         message: `Não foi possível atualizar o aplicativo: ${errorMessage(err)}`,
       });
+    } finally {
+      onBusyChange?.(false);
     }
   }
 
@@ -128,6 +148,12 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
         );
       case "installing":
         return <span>O aplicativo será fechado para instalar a atualização.</span>;
+      case "installed":
+        return (
+          <span>
+            A atualização v{version} foi instalada. Feche e abra o aplicativo para usá-la.
+          </span>
+        );
       case "error":
         return (
           <>

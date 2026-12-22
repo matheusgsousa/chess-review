@@ -24,6 +24,7 @@ describe("UpdateBanner", () => {
     vi.resetAllMocks();
     vi.mocked(tauriApi.isAnalysisRunning).mockResolvedValue(false);
     vi.mocked(tauriApi.stopAnalyses).mockResolvedValue();
+    vi.mocked(tauriApi.allowAnalyses).mockResolvedValue();
     vi.mocked(tauriApi.openReleasesPage).mockResolvedValue();
     download.mockResolvedValue();
     install.mockResolvedValue();
@@ -108,17 +109,72 @@ describe("UpdateBanner", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("não baixa de novo se só a instalação falhou", async () => {
+  it("tenta de novo com o mesmo pacote e, se falhar outra vez, baixa um novo", async () => {
     const user = userEvent.setup();
-    install.mockRejectedValueOnce(new Error("sem permissão"));
+    install
+      .mockRejectedValueOnce(new Error("sem permissão"))
+      .mockRejectedValueOnce(new Error("pacote perdido"));
     render(<UpdateBanner update={selfUpdate} />);
 
     await user.click(await button("Atualizar agora"));
     expect(await screen.findByRole("alert")).toHaveTextContent("sem permissão");
     await user.click(await button("Tentar novamente"));
 
-    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/pacote perdido/)).toBeInTheDocument();
+    expect(install).toHaveBeenCalledTimes(2);
     expect(download).toHaveBeenCalledOnce();
+
+    await user.click(await button("Tentar novamente"));
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(3));
+    expect(download).toHaveBeenCalledTimes(2);
+  });
+
+  it("volta a permitir análises se a instalação falha", async () => {
+    const user = userEvent.setup();
+    let failInstall: (reason: Error) => void = () => {};
+    install.mockReturnValue(new Promise((_, reject) => (failInstall = reject)));
+    render(<UpdateBanner update={selfUpdate} />);
+
+    await user.click(await button("Atualizar agora"));
+    await vi.waitFor(() => expect(install).toHaveBeenCalledOnce());
+    expect(tauriApi.allowAnalyses).not.toHaveBeenCalled();
+
+    await act(async () => failInstall(new Error("sem permissão")));
+    expect(tauriApi.allowAnalyses).toHaveBeenCalledOnce();
+    expect(screen.getByRole("alert")).toHaveTextContent("sem permissão");
+  });
+
+  it("instalada sem conseguir reabrir, pede para fechar e abrir o app", async () => {
+    const user = userEvent.setup();
+    render(<UpdateBanner update={selfUpdate} />);
+
+    await user.click(await button("Atualizar agora"));
+
+    expect(
+      await screen.findByText(
+        "A atualização v0.3.0 foi instalada. Feche e abra o aplicativo para usá-la.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(tauriApi.allowAnalyses).toHaveBeenCalledOnce();
+  });
+
+  it("ignora progresso que chega depois do fim do download", async () => {
+    const user = userEvent.setup();
+    let report: (percent: number | null) => void = () => {};
+    download.mockImplementation(async (onProgress) => {
+      report = onProgress;
+    });
+    vi.mocked(tauriApi.isAnalysisRunning).mockResolvedValueOnce(false).mockResolvedValue(true);
+    render(<UpdateBanner update={selfUpdate} />);
+
+    await user.click(await button("Atualizar agora"));
+    expect(await button("Interromper e atualizar")).toBeInTheDocument();
+    act(() => report(100));
+
+    expect(await button("Interromper e atualizar")).toBeInTheDocument();
+    expect(screen.queryByText(/Baixando/)).not.toBeInTheDocument();
   });
 
   it("não instala se as análises não param a tempo", async () => {

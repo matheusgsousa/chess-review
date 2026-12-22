@@ -76,5 +76,56 @@ describe("App", () => {
 
       expect(await screen.findByRole("button", { name: "Abrir Releases" })).toBeInTheDocument();
     });
+
+    describe("verificação manual com um aviso já na tela", () => {
+      const selfInfo = { version: "0.2.0", can_self_update: true };
+      const found = (version: string) => ({
+        version,
+        notes: null,
+        download: vi.fn(() => new Promise<void>(() => {})),
+        install: vi.fn(async () => {}),
+      });
+
+      async function openWith(first: ReturnType<typeof found>, second: ReturnType<typeof found>) {
+        vi.mocked(tauriApi.isAnalysisRunning).mockResolvedValue(false);
+        vi.mocked(tauriApi.checkForAppUpdate)
+          .mockResolvedValueOnce({ appInfo: selfInfo, update: first })
+          .mockResolvedValue({ appInfo: selfInfo, update: second });
+        render(<App />);
+        await screen.findByText(`Atualização disponível: v${first.version}`);
+        await userEvent.click(screen.getByRole("button", { name: "Configurações" }));
+      }
+
+      const checkNow = async () =>
+        userEvent.click(await screen.findByRole("button", { name: "Verificar atualizações" }));
+      const updateNow = async () =>
+        userEvent.click(await screen.findByRole("button", { name: "Atualizar agora" }));
+
+      it("anuncia e baixa a versão mais nova encontrada", async () => {
+        const [older, newer] = [found("0.3.0"), found("0.4.0")];
+        await openWith(older, newer);
+
+        await checkNow();
+        expect(await screen.findByText("Atualização disponível: v0.4.0")).toBeInTheDocument();
+        await updateNow();
+
+        expect(await screen.findByText("Baixando atualização...")).toBeInTheDocument();
+        expect(newer.download).toHaveBeenCalledOnce();
+        expect(older.download).not.toHaveBeenCalled();
+      });
+
+      it("não troca a versão no meio de um download", async () => {
+        const [older, newer] = [found("0.3.0"), found("0.4.0")];
+        await openWith(older, newer);
+
+        await updateNow();
+        await screen.findByText("Baixando atualização...");
+        await checkNow();
+        await screen.findByText(/v0\.4\.0 encontrada/);
+
+        expect(screen.getByText("Baixando atualização...")).toBeInTheDocument();
+        expect(newer.download).not.toHaveBeenCalled();
+      });
+    });
   });
 });
