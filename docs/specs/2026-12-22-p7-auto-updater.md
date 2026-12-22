@@ -1,7 +1,7 @@
 # Spec: P7 — Atualização pelo app (`tauri-plugin-updater`)
 
 - **Data:** 2026-12-22 (revisada em 2026-12-22)
-- **Status:** Aguardando sinal do usuário
+- **Status:** Em implementação
 - **Spec pai:** [2026-12-21-chess-review-design.md](2026-12-21-chess-review-design.md)
 - **Spec anterior:** [2026-12-22-p6-plug-and-play-releases.md](2026-12-22-p6-plug-and-play-releases.md)
 - **Plano:** [../plans/2026-12-22-p7-auto-updater.md](../plans/2026-12-22-p7-auto-updater.md)

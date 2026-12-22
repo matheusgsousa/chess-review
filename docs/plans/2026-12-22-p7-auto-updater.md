@@ -2,7 +2,7 @@
 
 - **Spec:** [2026-12-22-p7-auto-updater.md](../specs/2026-12-22-p7-auto-updater.md)
 - **Branch:** `feat/auto-updater`, criada da `main` do repositório novo
-- **Status:** Aguardando sinal do usuário
+- **Status:** Em execução (sinal dado em 2026-12-22)
 
 **Cuidados:** nunca rodar `npm` em `ui/` nem tocar em `ui/package-lock.json`. Nunca ler nem imprimir a chave privada. Cada fatia termina com a suíte verde, commit e push.
 
@@ -10,11 +10,11 @@
 
 As fatias 1 a 5 dependem só dos itens 1 e 2. A Fase 6 depende de todos.
 
-1. [ ] `chore/public-sanitize` concluída: dados pessoais removidos, `identifier` `io.github.chess-review` e banco migrado.
-2. [ ] Commit inicial único enviado ao repositório novo.
-3. [ ] **Usuário:** tornar o repositório público, depois de conferir o conteúdo enviado.
-4. [ ] **Usuário:** recriar o secret `TAURI_SIGNING_PRIVATE_KEY` no repositório novo, sem exibir o valor no terminal. Criar `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` somente se a chave tiver senha.
-5. [ ] Conferir os nomes com `gh secret list`, que não mostra valores.
+1. [x] `chore/public-sanitize` concluída: dados pessoais removidos, `identifier` `io.github.chess-review` e banco migrado.
+2. [x] Commit inicial único enviado ao repositório novo.
+3. [x] **Usuário:** tornar o repositório público, depois de conferir o conteúdo enviado.
+4. [x] **Usuário:** recriar o secret `TAURI_SIGNING_PRIVATE_KEY` no repositório novo, sem exibir o valor no terminal. Criar `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` somente se a chave tiver senha (conferido: não tem).
+5. [x] Conferir os nomes com `gh secret list`, que não mostra valores.
 
 ## Fatia 1 — Núcleo (`crates/core/src/updater.rs`)
 
@@ -42,7 +42,7 @@ Verificar: `cargo test --workspace`.
 3. [ ] `check_remote_release`: `ureq` com timeout de 10 s em `spawn_blocking`, mais as funções do core.
 4. [ ] `open_releases_page`, `is_analysis_running` e `stop_analyses`.
 
-Verificar: `cargo test --workspace` e `cargo fmt --check`. O `src-tauri` **não compila no container**: a compilação é conferida no Windows pelo script local (Fatia 5) antes do merge, e isso deve constar no relatório do QA.
+Verificar: `cargo test --workspace` e `cargo fmt --check`. O `src-tauri` **não compila no container**: a compilação é conferida no PR pelo `ci.yml` (Fatia 5) antes do merge, e isso deve constar no relatório do QA.
 
 ## Fatia 4 — UI
 
@@ -67,7 +67,8 @@ Verificar, na cópia: `npm install && npm test && npm run build`.
    - `publish-release` com checkout, `release-assets.sh prepare` antes do upload e notas com os nomes corretos;
    - `inputs.tag` sem valor padrão.
 3. [ ] Script `.ps1`: `--no-sign`, sem publicação e sem `-Tag`. Ajustar o texto do `.cmd`.
-4. [ ] **Usuário, no Windows:** rodar o script na branch, sem a chave. Deve compilar, gerar os pacotes em `dist-release/` e não publicar (critério 11).
+4. [ ] `.github/workflows/ci.yml` em PR para a `main`, sem secrets e com `permissions: contents: read`: testes do core, da UI e do `release-assets.sh`, mais build do `src-tauri` com `--no-sign` em Windows e Linux. Substitui a compilação manual no Windows antes do merge.
+5. [ ] **Usuário, no Windows (opcional antes do merge):** rodar o script local e conferir o critério 11.
 
 Verificar: `bash scripts/tests/release-assets.test.sh`, sintaxe YAML do workflow e `cargo test --workspace`.
 
