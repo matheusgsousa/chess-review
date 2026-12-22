@@ -61,7 +61,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: "ui/package-lock.json"
 
-      - run: npm install
+      - run: npm ci
       - run: npm test
       - run: npm run build
 
@@ -139,7 +139,7 @@ jobs:
       - name: Build sem assinatura
         working-directory: ui
         run: |
-          npm install
+          npm ci
           npm run tauri build -- --no-sign --bundles ${{ matrix.bundle }}
 
       - name: Conferir pacote gerado e sem assinatura
