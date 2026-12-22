@@ -6,8 +6,10 @@ Quem usa a `0.1.0` precisa instalar esta versão à mão, uma única vez. Veja [
 
 - feat(updater): o app avisa quando há versão nova, ao abrir e em **Configurações → Atualizações**. No Windows instalado e no AppImage, o botão **Atualizar agora** baixa, confere a assinatura e instala. No portátil e no pacote Arch, o aviso leva à página de Releases.
 - feat(updater): se houver uma análise em andamento, o app pergunta antes de interrompê-la e salva as posições já analisadas.
+- feat(updater): durante a instalação, o app recusa novas análises. Se a instalação falhar, elas voltam a ser aceitas.
 - fix(tauri): cancelar a análise de uma partida para todas as análises abertas dela, inclusive as iniciadas antes de sair da tela e voltar.
 - ci(release): a versão vem da tag, que precisa ser igual à do app. Os pacotes que se atualizam são assinados, têm nomes sem espaço, e a Release passa a incluir o `latest.json`.
+- ci(release): a publicação confere a chave das assinaturas e o SHA-256 do Stockfish, recusa versão já publicada e não marca como mais recente uma versão menor. O disparo manual compila a tag informada.
 - ci: cada PR roda os testes do núcleo, da UI e do script da Release e compila o app em Windows e Linux.
 - chore(scripts): `publicar-release-windows.cmd` só gera pacotes locais, sem assinar nem publicar. O parâmetro `-Tag` saiu.
 - feat(app): o usuário do chess.com deixa de ter valor padrão e passa a ser informado em Configurações. Sem ele, a lista mostra as partidas locais com um convite para configurar, e a sincronização não consulta a rede.

@@ -296,7 +296,7 @@ Saída 0 em sucesso. Em falha, saída diferente de 0 e motivo em stderr.
 ### Situação em 2026-12-22
 
 - O repositório é público, e o secret `TAURI_SIGNING_PRIVATE_KEY` foi recriado. A chave não tem senha.
-- O Actions roda no repositório novo. O CI do PR passou no commit `6fda303` e compilou o app, sem assinatura, em Windows e Linux.
+- O Actions roda no repositório novo. O CI do PR compila o app, sem assinatura, em Windows e Linux.
 - O `release.yml` ainda não rodou. Os critérios 5 a 10 dependem das Releases `v0.2.0` e `v0.2.1` (Fases 6 e 7 do plano), e o critério 11, de uma execução no Windows. Por isso a spec continua "Em implementação".
 
 ### Diferenças em relação ao contrato
@@ -305,12 +305,18 @@ Saída 0 em sucesso. Em falha, saída diferente de 0 e motivo em stderr.
 |---|---|---|---|
 | Comandos (5.2) | `get_app_info()` e `check_remote_release()` sem parâmetros | os dois recebem `app: AppHandle` | a versão vem de `app.package_info()`, e `APPIMAGE`, de `app.env()`. A UI chama os comandos do mesmo jeito |
 | API da UI (5.4) | só `checkForAppUpdate()` devolve os dados do app | há também `getAppInfo()`, e o retorno da verificação tem nome, `UpdateCheck` | Configurações mostra a versão atual sem consultar a rede |
-| Cancelamento (5.2) | o mapa `cancellations` "já existe" | cada partida passa a ter uma lista de sinais | a mesma partida pode ter duas análises, se o usuário sair da tela e analisar de novo. Com um sinal só, `stop_analyses` perderia a primeira |
+| Cancelamento (5.2) | o mapa `cancellations` "já existe" | `AnalysisRegistry`, em `crates/core/src/analyses.rs`, com uma lista de sinais por partida | a mesma partida pode ter duas análises, se o usuário sair da tela e analisar de novo. Com um sinal só, `stop_analyses` perderia a primeira. No núcleo, a regra tem testes |
+| Bloqueio de análises (2.4 e 5.2) | não especificado | depois de `stop_analyses`, `analyse_game` recusa novas análises até `allow_analyses`, comando novo que a UI chama se o app não encerrar (`allowAnalyses()`) | uma análise iniciada entre a parada e o instalador abriria o Stockfish de novo |
+| Reinício no AppImage (2.4 e 5.4) | `install()` termina com `relaunch()` | se `relaunch()` falha, `install()` resolve mesmo assim, e o banner pede para fechar e abrir o app | a versão nova já está gravada, e tentar de novo falharia |
+| Nova tentativa (2.4) | "Tentar novamente" | reaproveita o pacote baixado uma vez; se a instalação falhar de novo, baixa outro | não repetir um download grande sem necessidade, nem insistir num pacote perdido |
 | Aviso de fechamento (2.4) | exibido no Windows | exibido também no AppImage | a UI não distingue o sistema, e nos dois casos o app fecha. No AppImage, ele reabre sozinho |
-| Versão encontrada (2.3) | não especificado | a primeira versão encontrada vale até o app ser fechado | trocar a atualização durante um download perderia o pacote em andamento |
+| Versão encontrada (2.3) | não especificado | o banner passa para a versão da última verificação, menos durante um download ou instalação | anunciar e instalar a mesma versão, sem perder o pacote em andamento |
 
-**Efeito da versão fixa:** se uma Release sair com o app aberto e outra versão já no banner, a verificação manual cita a mais nova, mas o banner continua com a primeira. Reabrir o app resolve.
+**Durante um download:** se a verificação manual achar uma versão mais nova, Configurações a cita, mas o banner termina a que começou. Uma nova verificação, depois, atualiza o banner.
 
-### Acréscimo
+### Acréscimos
 
 - `.github/workflows/ci.yml`, previsto no plano e ausente dos requisitos: em PR e push na `main`, sem secrets, roda os testes e compila o app com `--no-sign`.
+- `release-assets.sh prepare` falha se o ID da chave de um `.sig` for diferente do ID da `pubkey`, porque o Tauri só emite um aviso nesse caso. O comando novo `is-latest <tag> <mais recente>` diz se a versão deve virar a mais recente.
+- `release.yml`: recusa versão já publicada, compila a tag informada no disparo manual, roda uma publicação por vez, confere o SHA-256 do Stockfish e fixa por SHA as actions de terceiros. O limite do job do Linux é de 60 minutos.
+- README: cópia da chave de assinatura e contenção de uma versão com defeito.

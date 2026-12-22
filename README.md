@@ -112,6 +112,26 @@ Sem `--no-sign`, o build falha se a chave de assinatura (`TAURI_SIGNING_PRIVATE_
    git push origin vX.Y.Z
    ```
 
-3. O workflow `release.yml` confere se a tag é igual à versão do app, gera e assina os pacotes e publica a Release com o `latest.json`, que o app consulta para saber se há versão nova. Se faltar um pacote ou uma assinatura, nada é publicado.
+3. O workflow `release.yml` confere se a tag é igual à versão do app, gera e assina os pacotes e publica a Release com o `latest.json`, que o app consulta para saber se há versão nova. Nada é publicado se faltar um pacote ou uma assinatura, se a chave da assinatura não for a que o app aceita ou se o Stockfish baixado não tiver o SHA-256 esperado.
+
+O workflow recusa uma versão já publicada: para corrigir, publique uma versão maior. Uma versão menor que a mais recente é publicada sem virar a mais recente. Para repetir uma execução que falhou antes de publicar, use **Re-run** ou o disparo manual, informando a tag já enviada. O disparo manual compila a tag, não a branch.
 
 A assinatura usa o secret `TAURI_SIGNING_PRIVATE_KEY` do repositório. `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` só é necessário se a chave tiver senha.
+
+### Cópia da chave de assinatura
+
+O GitHub não mostra o valor de um secret depois de gravado. Se a chave privada se perder, os apps instalados não aceitam mais nenhuma atualização, e cada pessoa precisa instalar à mão uma versão com a chave nova. Guarde uma cópia cifrada fora da máquina, por exemplo num gerenciador de senhas, e nunca no repositório.
+
+### Se uma versão sair com defeito
+
+O app não volta para uma versão menor. A contenção impede novas atualizações, mas não corrige quem já atualizou:
+
+1. Marque a versão boa anterior como a mais recente. O app passa a consultar o `latest.json` dela:
+
+   ```bash
+   gh release edit vX.Y.Z --latest   # a versão boa
+   ```
+
+   Se a anterior não tem `latest.json` (caso da `0.1.0`), volte a versão ruim para rascunho com `gh release edit vX.Y.Z --draft`. A verificação de atualização falha até sair a próxima versão.
+2. Corrija e publique uma versão **maior** que a ruim. Ela vira a mais recente e chega também a quem já tinha atualizado.
+3. Se o defeito estiver na própria atualização, avise nas notas da Release que é preciso instalar à mão.
