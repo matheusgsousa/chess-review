@@ -20,10 +20,10 @@ As fatias 1 a 5 dependem só dos itens 1 e 2. A Fase 6 depende de todos.
 
 Um teste por vez em `crates/core/tests/updater.rs`, Red → Green:
 
-1. [ ] `is_newer_version`: maior, igual, menor, `v`, inválida e pré-release.
-2. [ ] `parse_manifest`: válido, malformado, versão inválida e `platforms` vazio ou ausente.
-3. [ ] `can_self_update`: todas as linhas da tabela 2.2.
-4. [ ] `manifest_url()` e `releases_url()`.
+1. [x] `is_newer_version`: maior, igual, menor, `v`, inválida e pré-release.
+2. [x] `parse_manifest`: válido, malformado, versão inválida e `platforms` vazio ou ausente.
+3. [x] `can_self_update`: todas as linhas da tabela 2.2.
+4. [x] `manifest_url()` e `releases_url()`.
 
 Verificar: `cargo test --workspace`.
 

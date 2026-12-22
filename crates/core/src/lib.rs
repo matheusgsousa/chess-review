@@ -6,3 +6,4 @@ pub mod engine;
 pub mod pgn;
 pub mod service;
 pub mod store;
+pub mod updater;
