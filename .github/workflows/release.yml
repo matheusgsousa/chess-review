@@ -107,7 +107,7 @@ jobs:
 
       - name: Install UI dependencies
         working-directory: ui
-        run: npm install
+        run: npm ci
 
       - name: Build Tauri Windows app
         working-directory: ui
@@ -210,7 +210,7 @@ jobs:
 
       - name: Install UI dependencies
         working-directory: ui
-        run: npm install
+        run: npm ci
 
       - name: Build Tauri AppImage
         working-directory: ui
