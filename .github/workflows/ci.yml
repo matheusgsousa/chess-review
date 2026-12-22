@@ -64,6 +64,27 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  scripts:
+    name: Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Testes do release-assets.sh
+        run: bash scripts/tests/release-assets.test.sh
+
+      - name: ShellCheck
+        run: shellcheck scripts/*.sh scripts/tests/*.sh
+
+      - name: Sintaxe do script do Windows
+        shell: pwsh
+        run: |
+          $errors = $null
+          $path = Resolve-Path "scripts/publicar-release-windows.ps1"
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | Out-String | Write-Host; exit 1 }
+
   app:
     name: App (${{ matrix.bundle }})
     runs-on: ${{ matrix.os }}

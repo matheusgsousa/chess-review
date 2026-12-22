@@ -59,14 +59,14 @@ Verificar, na cópia: `npm install && npm test && npm run build`.
 
 ## Fatia 5 — Pipeline e script local
 
-1. [ ] `scripts/release-assets.sh`, Red → Green com `scripts/tests/release-assets.test.sh`: tag divergente, `.sig` ausente, `.sig` vazio, renomeação e `latest.json` conferido com `jq`.
-2. [ ] `release.yml`:
+1. [x] `scripts/release-assets.sh`, Red → Green com `scripts/tests/release-assets.test.sh`: tag divergente, `.sig` ausente, `.sig` vazio, renomeação e `latest.json` conferido com `jq`.
+2. [x] `release.yml`:
    - job `validate` com `release-assets.sh check`, do qual os builds dependem;
    - secrets só no passo `tauri build`, com falha clara se a chave estiver vazia;
    - `.sig` incluídos nos artefatos dos dois builds;
    - `publish-release` com checkout, `release-assets.sh prepare` antes do upload e notas com os nomes corretos;
    - `inputs.tag` sem valor padrão.
-3. [ ] Script `.ps1`: `--no-sign`, sem publicação e sem `-Tag`. Ajustar o texto do `.cmd`.
+3. [x] Script `.ps1`: `--no-sign`, sem publicação e sem `-Tag`. Ajustar o texto do `.cmd`.
 4. [x] `.github/workflows/ci.yml` em PR para a `main`, sem secrets e com `permissions: contents: read`: testes do core, da UI e do `release-assets.sh`, mais build do `src-tauri` com `--no-sign` em Windows e Linux. Substitui a compilação manual no Windows antes do merge.
 5. [ ] **Usuário, no Windows (opcional antes do merge):** rodar o script local e conferir o critério 11.
 

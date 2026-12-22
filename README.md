@@ -45,7 +45,7 @@ Pré-requisitos no Windows:
 - **WebView2** (já presente no Windows 10/11) e pré-requisitos do Tauri 2
 - **Stockfish** (opcional em desenvolvimento local: pode ficar no `PATH`, em `src-tauri/resources/` ou ser escolhido na tela de **Configurações**; nos pacotes de Release o Stockfish 19 já vem embutido)
 
-Comandos (a partir de `ui/`), ou **1 clique** executando `publicar-release-windows.cmd` na raiz do repositório (baixa o Stockfish 19, gera o instalador `*-setup.exe` + portátil `.zip` em `dist-release/` e publica na Release `v0.1.0` se o `gh` estiver autenticado):
+Comandos (a partir de `ui/`), ou **1 clique** executando `publicar-release-windows.cmd` na raiz do repositório (baixa o Stockfish 19 e gera o instalador `*-setup.exe` + portátil `.zip` em `dist-release/`, sem assinatura e só para teste local; as Releases são publicadas apenas pelo GitHub Actions):
 
 ```bash
 # Instalar dependências do frontend e Tauri CLI
