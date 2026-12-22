@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissões padrão para a janela principal do Chess Review",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "updater:default", "process:allow-restart"]
 }

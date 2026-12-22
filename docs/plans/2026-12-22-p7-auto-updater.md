@@ -37,10 +37,10 @@ Verificar: `cargo test --workspace`.
 
 ## Fatia 3 — Comandos Tauri (`src-tauri/`)
 
-1. [ ] Dependências, registro dos plugins `updater`, `process` e `opener`, e as duas permissões novas. Nenhuma permissão `opener:*`.
-2. [ ] `get_app_info`: converte `bundle_type()` em `PackageKind` e lê `APPIMAGE` do ambiente do Tauri.
-3. [ ] `check_remote_release`: `ureq` com timeout de 10 s em `spawn_blocking`, mais as funções do core.
-4. [ ] `open_releases_page`, `is_analysis_running` e `stop_analyses`.
+1. [x] Dependências, registro dos plugins `updater`, `process` e `opener`, e as duas permissões novas. Nenhuma permissão `opener:*`.
+2. [x] `get_app_info`: converte `bundle_type()` em `PackageKind` e lê `APPIMAGE` do ambiente do Tauri.
+3. [x] `check_remote_release`: `ureq` com timeout de 10 s em `spawn_blocking`, mais as funções do core.
+4. [x] `open_releases_page`, `is_analysis_running` e `stop_analyses`.
 
 Verificar: `cargo test --workspace` e `cargo fmt --check`. O `src-tauri` **não compila no container**: a compilação é conferida no PR pelo `ci.yml` (Fatia 5) antes do merge, e isso deve constar no relatório do QA.
 
@@ -67,7 +67,7 @@ Verificar, na cópia: `npm install && npm test && npm run build`.
    - `publish-release` com checkout, `release-assets.sh prepare` antes do upload e notas com os nomes corretos;
    - `inputs.tag` sem valor padrão.
 3. [ ] Script `.ps1`: `--no-sign`, sem publicação e sem `-Tag`. Ajustar o texto do `.cmd`.
-4. [ ] `.github/workflows/ci.yml` em PR para a `main`, sem secrets e com `permissions: contents: read`: testes do core, da UI e do `release-assets.sh`, mais build do `src-tauri` com `--no-sign` em Windows e Linux. Substitui a compilação manual no Windows antes do merge.
+4. [x] `.github/workflows/ci.yml` em PR para a `main`, sem secrets e com `permissions: contents: read`: testes do core, da UI e do `release-assets.sh`, mais build do `src-tauri` com `--no-sign` em Windows e Linux. Substitui a compilação manual no Windows antes do merge.
 5. [ ] **Usuário, no Windows (opcional antes do merge):** rodar o script local e conferir o critério 11.
 
 Verificar: `bash scripts/tests/release-assets.test.sh`, sintaxe YAML do workflow e `cargo test --workspace`.
