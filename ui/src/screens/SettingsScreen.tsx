@@ -4,11 +4,17 @@ import {
   pickEngineExecutable,
   probeEngine,
   saveSettings,
+  type AvailableUpdate,
   type EngineStatusDto,
 } from "../api/tauri";
+import { UpdateSettings } from "../components/UpdateSettings";
 import { errorMessage } from "../utils/format";
 
-export function SettingsScreen() {
+interface SettingsScreenProps {
+  onUpdateFound?: (update: AvailableUpdate) => void;
+}
+
+export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
   const [stockfishPath, setStockfishPath] = useState("");
   const [depth, setDepth] = useState("18");
   const [threads, setThreads] = useState("2");
@@ -252,6 +258,8 @@ export function SettingsScreen() {
           </button>
         </div>
       </form>
+
+      <UpdateSettings onUpdateFound={onUpdateFound} />
     </section>
   );
 }

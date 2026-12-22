@@ -154,4 +154,65 @@ describe("SettingsScreen", () => {
     expect(await screen.findByLabelText(/Usuário do chess\.com/i)).toHaveValue("");
     expect(screen.getByRole("alert")).toHaveTextContent(/banco indisponível/i);
   });
+
+  describe("Atualizações", () => {
+    const appInfo = { version: "0.2.0", can_self_update: true };
+
+    beforeEach(() => {
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({
+        stockfish_path: "",
+        depth: 18,
+        threads: 2,
+        hash_mb: 128,
+        chesscom_user: "",
+      });
+      vi.mocked(tauriApi.getAppInfo).mockResolvedValue(appInfo);
+    });
+
+    async function checkNow() {
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Verificar atualizações" }));
+    }
+
+    it("mostra a versão atual sem consultar a rede", async () => {
+      render(<SettingsScreen />);
+
+      expect(await screen.findByText("Versão atual: v0.2.0")).toBeInTheDocument();
+      expect(tauriApi.checkForAppUpdate).not.toHaveBeenCalled();
+    });
+
+    it("informa que o app está atualizado", async () => {
+      vi.mocked(tauriApi.checkForAppUpdate).mockResolvedValue({ appInfo, update: null });
+      render(<SettingsScreen />);
+
+      await checkNow();
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Você já está na versão mais recente.",
+      );
+    });
+
+    it("informa a versão nova", async () => {
+      vi.mocked(tauriApi.checkForAppUpdate).mockResolvedValue({
+        appInfo,
+        update: { version: "0.3.0", notes: null },
+      });
+      render(<SettingsScreen />);
+
+      await checkNow();
+
+      expect(await screen.findByRole("status")).toHaveTextContent("Versão v0.3.0 encontrada");
+    });
+
+    it("mostra o erro da verificação manual", async () => {
+      vi.mocked(tauriApi.checkForAppUpdate).mockRejectedValue("sem rede");
+      render(<SettingsScreen />);
+
+      await checkNow();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Não foi possível verificar atualizações: sem rede",
+      );
+    });
+  });
 });

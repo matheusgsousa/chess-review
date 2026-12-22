@@ -48,12 +48,12 @@ Verificar: `cargo test --workspace` e `cargo fmt --check`. O `src-tauri` **não 
 
 Copiar `ui/`, sem `node_modules` e `dist`, para `/tmp/chess-review-ui-test` e testar lá. Um teste por vez:
 
-1. [ ] `api/tauri.ts`: `checkForAppUpdate` nos dois modos, progresso e `relaunch()` só depois de `install()` resolver.
-2. [ ] `UpdateBanner`: os dois banners, progresso, erro, "Tentar novamente" e "Abrir Releases".
-3. [ ] Análise em andamento: aviso antes do download, nova checagem antes de instalar, "Depois" e `stopAnalyses` antes de `install`.
-4. [ ] `App`: verificação silenciosa ao abrir.
-5. [ ] `SettingsScreen`: versão atual e os três resultados.
-6. [ ] Estilos do banner em `styles.css`.
+1. [x] `api/tauri.ts`: `checkForAppUpdate` nos dois modos, progresso e `relaunch()` só depois de `install()` resolver.
+2. [x] `UpdateBanner`: os dois banners, progresso, erro, "Tentar novamente" e "Abrir Releases".
+3. [x] Análise em andamento: aviso antes do download, nova checagem antes de instalar, "Depois" e `stopAnalyses` antes de `install`.
+4. [x] `App`: verificação silenciosa ao abrir.
+5. [x] `SettingsScreen`: versão atual e os três resultados.
+6. [x] Estilos do banner em `styles.css`.
 
 Verificar, na cópia: `npm install && npm test && npm run build`.
 

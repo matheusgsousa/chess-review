@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -10,6 +12,25 @@ type View =
 
 export function App() {
   const [view, setView] = useState<View>({ kind: "list" });
+  const [update, setUpdate] = useState<AvailableUpdate | null>(null);
+
+  // A primeira versão encontrada vale para a sessão: trocar o objeto no meio de
+  // um download perderia o pacote que está sendo baixado.
+  const handleUpdateFound = useCallback((found: AvailableUpdate) => {
+    setUpdate((current) => current ?? found);
+  }, []);
+
+  useEffect(() => {
+    async function checkSilently() {
+      try {
+        const { update: found } = await checkForAppUpdate();
+        if (found) handleUpdateFound(found);
+      } catch {
+        // Ao abrir, falhas são silenciosas; Configurações tem a verificação manual.
+      }
+    }
+    void checkSilently();
+  }, [handleUpdateFound]);
 
   return (
     <div className="app-shell">
@@ -33,6 +54,8 @@ export function App() {
         </nav>
       </header>
 
+      {update && <UpdateBanner update={update} />}
+
       <main className="app-main">
         {view.kind === "list" && (
           <GameListScreen
@@ -46,7 +69,7 @@ export function App() {
             onBack={() => setView({ kind: "list" })}
           />
         )}
-        {view.kind === "settings" && <SettingsScreen />}
+        {view.kind === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
       </main>
     </div>
   );
