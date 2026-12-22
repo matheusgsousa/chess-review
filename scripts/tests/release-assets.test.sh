@@ -10,6 +10,11 @@ REPO="dono/repo"
 SETUP="Chess Review_${VERSION}_x64-setup.exe"
 APPIMAGE="Chess Review_${VERSION}_amd64.AppImage"
 
+# O ID aparece por extenso no comentário da pubkey: "... public key: <16 hex>".
+APP_KEY_ID="$(jq -r .plugins.updater.pubkey "$ROOT/src-tauri/tauri.conf.json" |
+  base64 -d | sed -n '1s/.*: //p')"
+OTHER_KEY_ID="0123456789ABCDEF"
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FAILED=0
@@ -21,13 +26,27 @@ not_ok() {
   FAILED=1
 }
 
+# Arquivo .sig no formato do Tauri: minisign em base64, com o ID em ordem inversa.
+# A assinatura em si é falsa: o script confere só o ID da chave.
+fake_sig() {
+  local key_id="$1" label="$2" bytes="" i
+  for ((i = 14; i >= 0; i -= 2)); do bytes+="\\x${key_id:i:2}"; done
+  {
+    echo "untrusted comment: $label"
+    { printf 'ED%b' "$bytes" && head -c 64 /dev/zero; } | base64 -w0
+    printf '\ntrusted comment: teste\n'
+    head -c 64 /dev/zero | base64 -w0
+    echo
+  } | base64 -w0
+}
+
 # Diretório novo com os assets como saem dos jobs de build.
 new_assets() {
   DIR="$(mktemp -d "$TMP/assets.XXXX")"
   echo "instalador" >"$DIR/$SETUP"
-  echo "assinatura-windows" >"$DIR/$SETUP.sig"
+  fake_sig "$APP_KEY_ID" windows >"$DIR/$SETUP.sig"
   echo "appimage" >"$DIR/$APPIMAGE"
-  echo "assinatura-linux" >"$DIR/$APPIMAGE.sig"
+  fake_sig "$APP_KEY_ID" linux >"$DIR/$APPIMAGE.sig"
   echo "portatil" >"$DIR/chess-review-windows-x64-portable.zip"
 }
 
@@ -83,17 +102,18 @@ else
 fi
 
 BASE="https://github.com/$REPO/releases/download/$TAG"
-if jq -e --arg version "$VERSION" --arg base "$BASE" '
+if jq -e --arg version "$VERSION" --arg base "$BASE" \
+  --arg windows "$(fake_sig "$APP_KEY_ID" windows)" --arg linux "$(fake_sig "$APP_KEY_ID" linux)" '
   .version == $version
   and .notes == "Chess Review v\($version)"
   and (.pub_date | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
   and .platforms == {
     "windows-x86_64": {
-      signature: "assinatura-windows",
+      signature: $windows,
       url: "\($base)/Chess_Review_\($version)_x64-setup.exe"
     },
     "linux-x86_64": {
-      signature: "assinatura-linux",
+      signature: $linux,
       url: "\($base)/Chess_Review_\($version)_amd64.AppImage"
     }
   }' "$DIR/latest.json" >/dev/null; then
@@ -122,6 +142,33 @@ for asset in "$SETUP" "$APPIMAGE"; do
   echo "  " >"$DIR/$asset.sig"
   expect_failure "$asset.sig vazio" "$asset.sig" prepare "$TAG" "$DIR" "$REPO"
   expect_no_manifest "$asset.sig vazio, nada é gerado"
+
+  new_assets
+  fake_sig "$OTHER_KEY_ID" outra >"$DIR/$asset.sig"
+  expect_failure "$asset assinado com outra chave" "$OTHER_KEY_ID" prepare "$TAG" "$DIR" "$REPO"
+  expect_no_manifest "$asset com outra chave, nada é gerado"
+
+  new_assets
+  echo "isto não é uma assinatura" >"$DIR/$asset.sig"
+  expect_failure "$asset.sig ilegível" "$asset.sig" prepare "$TAG" "$DIR" "$REPO"
+  expect_no_manifest "$asset.sig ilegível, nada é gerado"
 done
+
+# is-latest <tag> <mais recente publicada, ou vazio>
+expect_latest() {
+  local expected="$1" tag="$2" current="$3" got
+  got="$("$SCRIPT" is-latest "$tag" "$current" 2>&1)" || true
+  if [ "$got" = "$expected" ]; then
+    ok "is-latest $tag sobre '$current' é $expected"
+  else
+    not_ok "is-latest $tag sobre '$current': esperado $expected, veio $got"
+  fi
+}
+expect_latest true "v0.2.0" ""
+expect_latest true "v0.2.1" "v0.2.0"
+expect_latest true "v0.10.0" "v0.9.9"
+expect_latest true "v0.2.0" "v0.2.0"
+expect_latest false "v0.2.0" "v0.2.1"
+expect_latest false "v0.9.9" "v0.10.0"
 
 exit "$FAILED"

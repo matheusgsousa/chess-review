@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da release, no formato vX.Y.Z, igual à versão do tauri.conf.json"
+        description: "Tag já enviada ao repositório, no formato vX.Y.Z. É ela que é compilada"
         required: true
         type: string
   push:
@@ -14,8 +14,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # SHA-256 dos arquivos do Stockfish 19 (sf_19). Ao trocar de versão, atualize os três.
+  STOCKFISH_WINDOWS_SHA256: 3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7
+  STOCKFISH_LINUX_SHA256: 9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f
+  STOCKFISH_COPYING_SHA256: 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -25,21 +31,34 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Conferir a tag com a versão do app
         id: tag
         env:
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="$INPUT_TAG"
-          if [ "$REF_TYPE" = "tag" ]; then TAG="$REF_NAME"; fi
           bash scripts/release-assets.sh check "$TAG"
-          echo "tag=$TAG" >>"$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "sha=$(git rev-parse HEAD)"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Recusar versão já publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          RELEASES="$(gh release list --limit 1000 --json tagName,isDraft)"
+          if jq -e --arg tag "$TAG" 'any(.[]; .tagName == $tag and (.isDraft | not))' <<<"$RELEASES" >/dev/null; then
+            echo "::error::A release $TAG ja foi publicada. Publique uma versao maior." >&2
+            exit 1
+          fi
 
   release-windows:
     needs: validate
@@ -47,6 +66,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -56,10 +77,12 @@ jobs:
           cache-dependency-path: "ui/package-lock.json"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master em 2026-12-22
+        with:
+          toolchain: stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
 
@@ -72,6 +95,7 @@ jobs:
           $tmpDir = Join-Path $env:RUNNER_TEMP "stockfish-extract"
 
           Invoke-WebRequest -Uri $sfUrl -OutFile $tmpZip
+          if ((Get-FileHash $tmpZip -Algorithm SHA256).Hash -ne $env:STOCKFISH_WINDOWS_SHA256) { throw "SHA-256 inesperado em $sfUrl" }
           Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
           $sfExe = Get-ChildItem -Path $tmpDir -Recurse -Filter "stockfish*.exe" | Select-Object -First 1
           if (-not $sfExe) { throw "stockfish.exe nao encontrado no arquivo baixado" }
@@ -79,6 +103,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "src-tauri/resources" | Out-Null
           Copy-Item -Path $sfExe.FullName -Destination "src-tauri/resources/stockfish.exe" -Force
           Invoke-WebRequest -Uri $copyingUrl -OutFile "src-tauri/resources/COPYING"
+          if ((Get-FileHash "src-tauri/resources/COPYING" -Algorithm SHA256).Hash -ne $env:STOCKFISH_COPYING_SHA256) { throw "SHA-256 inesperado em $copyingUrl" }
 
       - name: Install UI dependencies
         working-directory: ui
@@ -118,7 +143,7 @@ jobs:
           }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-artifacts
           path: dist-artifacts/*
@@ -126,9 +151,11 @@ jobs:
   release-linux:
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -138,10 +165,12 @@ jobs:
           cache-dependency-path: "ui/package-lock.json"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master em 2026-12-22
+        with:
+          toolchain: stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
 
@@ -166,6 +195,7 @@ jobs:
           COPYING_URL="https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_19/Copying.txt"
           TMP_DIR="$(mktemp -d)"
           curl -fsSL "$SF_URL" -o "$TMP_DIR/stockfish.tar.gz"
+          echo "$STOCKFISH_LINUX_SHA256  $TMP_DIR/stockfish.tar.gz" | sha256sum -c -
           tar -xzf "$TMP_DIR/stockfish.tar.gz" -C "$TMP_DIR"
           SF_BIN="$(find "$TMP_DIR" -type f -name 'stockfish*' ! -name '*.tar*' | head -n 1)"
           if [ -z "$SF_BIN" ]; then
@@ -176,6 +206,7 @@ jobs:
           cp "$SF_BIN" src-tauri/resources/stockfish
           chmod +x src-tauri/resources/stockfish
           curl -fsSL "$COPYING_URL" -o src-tauri/resources/COPYING
+          echo "$STOCKFISH_COPYING_SHA256  src-tauri/resources/COPYING" | sha256sum -c -
 
       - name: Install UI dependencies
         working-directory: ui
@@ -219,7 +250,7 @@ jobs:
           cp src-tauri/target/release/bundle/appimage/*.AppImage.sig dist-artifacts/
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-artifacts
           path: dist-artifacts/*
@@ -235,8 +266,10 @@ jobs:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -266,9 +299,21 @@ jobs:
           EOF
           )
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --title "Chess Review $TAG" --notes "$NOTES" --draft=false --latest
-          else
-            gh release create "$TAG" release-assets/* --target "${{ github.sha }}" --title "Chess Review $TAG" --notes "$NOTES" --latest
-          fi
+          RELEASES="$(gh release list --limit 1000 --json tagName,isDraft,isLatest)"
+          STATE="$(jq -r --arg tag "$TAG" '[.[] | select(.tagName == $tag) | if .isDraft then "draft" else "published" end][0] // "none"' <<<"$RELEASES")"
+          CURRENT="$(jq -r '[.[] | select(.isLatest) | .tagName][0] // ""' <<<"$RELEASES")"
+          LATEST="$(bash scripts/release-assets.sh is-latest "$TAG" "$CURRENT")"
+
+          case "$STATE" in
+            published)
+              echo "::error::A release $TAG ja foi publicada. Publique uma versao maior." >&2
+              exit 1
+              ;;
+            draft)
+              gh release upload "$TAG" release-assets/* --clobber
+              gh release edit "$TAG" --title "Chess Review $TAG" --notes "$NOTES" --draft=false --latest="$LATEST"
+              ;;
+            *)
+              gh release create "$TAG" release-assets/* --verify-tag --title "Chess Review $TAG" --notes "$NOTES" --latest="$LATEST"
+              ;;
+          esac
