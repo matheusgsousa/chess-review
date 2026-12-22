@@ -1,0 +1,30 @@
+{
+ "games": [
+  {
+   "url": "https://www.chess.com/game/live/00000000-0000-4000-8000-000000000001",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.12.05\"]\n[Round \"-\"]\n[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"0-1\"]\n[CurrentPosition \"r1b3k1/1p4b1/p2P3p/q3Pnp1/P1PB4/2NQ3P/6P1/6K1 w - - 3 29\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Italian-Game-Anti-Fried-Liver-Defense\"]\n[UTCDate \"2026.12.05\"]\n[UTCTime \"12:00:00\"]\n[WhiteElo \"1200\"]\n[BlackElo \"1250\"]\n[TimeControl \"600\"]\n[Termination \"JogadorB won by resignation\"]\n[StartTime \"12:00:00\"]\n[EndDate \"2026.12.05\"]\n[EndTime \"12:14:18\"]\n[Link \"https://www.chess.com/game/live/00000000-0000-4000-8000-000000000001\"]\n[WhiteUrl \"https://www.chess.com/bundles/web/images/noavatar_l.gif\"]\n[WhiteCountry \"0\"]\n[WhiteTitle \"\"]\n[BlackUrl \"https://www.chess.com/bundles/web/images/noavatar_l.gif\"]\n[BlackCountry \"0\"]\n[BlackTitle \"\"]\n\n1. e4 {[%clk 0:09:57.2][%timestamp 28]} 1... e5 {[%clk 0:09:56.8][%timestamp\n32]} 2. Nf3 {[%clk 0:09:54.8][%timestamp 24]} 2... Nc6 {[%clk\n0:09:54.1][%timestamp 27]} 3. Bc4 {[%clk 0:09:42.5][%timestamp 123]} 3... h6\n{[%clk 0:09:30.6][%timestamp 235]} 4. O-O {[%clk 0:09:34.2][%timestamp 83]} 4...\na6 {[%clk 0:09:20.7][%timestamp 99]} 5. c3 {[%clk 0:09:07.4][%timestamp 268]}\n5... g5 {[%clk 0:09:04][%timestamp 167]} 6. d4 {[%clk 0:08:33][%timestamp 344]}\n6... d6 {[%clk 0:08:55.5][%timestamp 85]} 7. a4 {[%clk 0:08:23.1][%timestamp\n99]} 7... Nf6 {[%clk 0:08:38.8][%timestamp 167]} 8. Be3 {[%clk\n0:07:48.4][%timestamp 347]} 8... exd4 {[%clk 0:08:19.4][%timestamp 194]} 9. cxd4\n{[%clk 0:07:20.3][%timestamp 281]} 9... Bg7 {[%clk 0:08:16.9][%timestamp 25]}\n10. Nc3 {[%clk 0:07:03.5][%timestamp 168]} 10... Na5 {[%clk\n0:08:13.7][%timestamp 32]} 11. b3 {[%clk 0:06:35.6][%timestamp 279]} 11... Nc6\n{[%clk 0:08:06][%timestamp 77]} 12. Qd2 {[%clk 0:06:23.4][%timestamp 122]} 12...\nNa5 {[%clk 0:07:50.6][%timestamp 154]} 13. e5 {[%clk 0:06:01.1][%timestamp 223]}\n13... dxe5 {[%clk 0:07:43.5][%timestamp 71]} 14. h3 {[%clk 0:05:41.7][%timestamp\n194]} 14... Nxc4 {[%clk 0:07:32.8][%timestamp 107]} 15. bxc4 {[%clk\n0:05:33.2][%timestamp 85]} 15... e4 {[%clk 0:07:28.1][%timestamp 47]} 16. Ne5\n{[%clk 0:05:02.5][%timestamp 307]} 16... O-O {[%clk 0:07:05.7][%timestamp 224]}\n17. Qc2 {[%clk 0:04:46.7][%timestamp 158]} 17... Re8 {[%clk\n0:06:49.6][%timestamp 161]} 18. f3 {[%clk 0:04:20][%timestamp 267]} 18... c5\n{[%clk 0:06:41.9][%timestamp 77]} 19. Nxf7 {[%clk 0:04:06][%timestamp 140]}\n19... Kxf7 {[%clk 0:06:34.5][%timestamp 74]} 20. fxe4 {[%clk\n0:03:59.9][%timestamp 61]} 20... Kg8 {[%clk 0:06:30][%timestamp 45]} 21. Rad1\n{[%clk 0:03:47.2][%timestamp 127]} 21... Nh5 {[%clk 0:06:09.7][%timestamp 203]}\n22. e5 {[%clk 0:03:16.1][%timestamp 311]} 22... Rf8 {[%clk 0:05:44.2][%timestamp\n255]} 23. d5 {[%clk 0:02:51.2][%timestamp 249]} 23... Ng3 {[%clk\n0:05:26.5][%timestamp 177]} 24. Bxc5 {[%clk 0:02:21.2][%timestamp 300]} 24...\nRxf1+ {[%clk 0:05:22.1][%timestamp 44]} 25. Rxf1 {[%clk 0:02:13.6][%timestamp\n76]} 25... Nxf1 {[%clk 0:04:58.2][%timestamp 239]} 26. Qd3 {[%clk\n0:02:00.3][%timestamp 133]} 26... Ng3 {[%clk 0:04:36.7][%timestamp 215]} 27. d6\n{[%clk 0:01:41][%timestamp 193]} 27... Qa5 {[%clk 0:04:12.5][%timestamp 242]}\n28. Bd4 {[%clk 0:01:34.1][%timestamp 69]} 28... Nf5 {[%clk 0:04:07.6][%c_effect\ng8;square;g8;type;Winner;animated;true,g1;square;g1;type;ResignWhite;animated;true][%timestamp\n49]} 0-1\n",
+   "time_control": "600",
+   "end_time": 1796472858,
+   "rated": true,
+   "uuid": "00000000-0000-4000-8000-000000000001",
+   "time_class": "rapid",
+   "rules": "chess",
+   "white": {
+    "username": "JogadorA",
+    "rating": 1200,
+    "result": "resigned"
+   },
+   "black": {
+    "username": "JogadorB",
+    "rating": 1250,
+    "result": "win"
+   }
+  },
+  {
+   "url": "https://www.chess.com/game/live/999",
+   "time_class": "rapid",
+   "end_time": 1,
+   "uuid": "999"
+  }
+ ]
+}

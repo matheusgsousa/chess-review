@@ -1,0 +1,30 @@
+# Specs (Spec-Driven Development)
+
+Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplos pontos que podem ser atacados um por um para fechar um escopo único — deve ter sua especificação registrada aqui antes da implementação (`AAAA-MM-DD-<nome-da-feature>.md`), servindo como histórico e contrato rastreável entre os agentes (`Planner`, `Implementer`, `Reviewer`, `QA`, `Docs Agent`, `Ops Agent`).
+
+## Template obrigatório de Spec
+
+```markdown
+# Spec: <título da feature ou porção>
+
+- **Data:** AAAA-MM-DD
+- **Status:** Draft | Aprovada | Implementada
+
+## 1. Contexto
+<Onde isso roda, stack, constraints (restrições), ambiente, dependências e estado atual do sistema relacionado à mudança.>
+
+## 2. Requisitos
+<O que deve existir no comportamento final.>
+
+## 3. Não-requisitos
+<O que não faz parte do escopo e evita feature creep.>
+
+## 4. Critérios de aceite
+<Lista objetiva e verificável de como validar que terminou.>
+
+## 5. Contrato
+<Shape de API/CLI/manifestos, formatos de resposta, rotas, autorização exigida, interfaces públicas (seams) e erros.>
+
+## 6. Plano de testes
+<Como verificar: seams para o TDD do Implementer, casos de autorização/erro e fluxo fim a fim para o QA.>
+```

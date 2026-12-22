@@ -1,0 +1,101 @@
+# Plano: P7 — Atualização pelo app (`tauri-plugin-updater`)
+
+- **Spec:** [2026-12-22-p7-auto-updater.md](../specs/2026-12-22-p7-auto-updater.md)
+- **Branch:** `feat/auto-updater`, criada da `main` do repositório novo
+- **Status:** Aguardando sinal do usuário
+
+**Cuidados:** nunca rodar `npm` em `ui/` nem tocar em `ui/package-lock.json`. Nunca ler nem imprimir a chave privada. Cada fatia termina com a suíte verde, commit e push.
+
+## Fase 0 — Pré-requisitos
+
+As fatias 1 a 5 dependem só dos itens 1 e 2. A Fase 6 depende de todos.
+
+1. [ ] `chore/public-sanitize` concluída: dados pessoais removidos, `identifier` `io.github.chess-review` e banco migrado.
+2. [ ] Commit inicial único enviado ao repositório novo.
+3. [ ] **Usuário:** tornar o repositório público, depois de conferir o conteúdo enviado.
+4. [ ] **Usuário:** recriar o secret `TAURI_SIGNING_PRIVATE_KEY` no repositório novo, sem exibir o valor no terminal. Criar `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` somente se a chave tiver senha.
+5. [ ] Conferir os nomes com `gh secret list`, que não mostra valores.
+
+## Fatia 1 — Núcleo (`crates/core/src/updater.rs`)
+
+Um teste por vez em `crates/core/tests/updater.rs`, Red → Green:
+
+1. [ ] `is_newer_version`: maior, igual, menor, `v`, inválida e pré-release.
+2. [ ] `parse_manifest`: válido, malformado, versão inválida e `platforms` vazio ou ausente.
+3. [ ] `can_self_update`: todas as linhas da tabela 2.2.
+4. [ ] `manifest_url()` e `releases_url()`.
+
+Verificar: `cargo test --workspace`.
+
+## Fatia 2 — Versão e configuração
+
+1. [ ] **Red:** teste que lê os cinco manifestos e o `tauri.conf.json` e exige a mesma versão e o endpoint igual a `manifest_url()`.
+2. [ ] **Green:** subir as cinco versões para `0.2.0` e adicionar `createUpdaterArtifacts`, `pubkey` e `endpoints`.
+3. [ ] Conferir que o `Cargo.lock` da raiz acompanhou a versão do core.
+
+Verificar: `cargo test --workspace`.
+
+## Fatia 3 — Comandos Tauri (`src-tauri/`)
+
+1. [ ] Dependências, registro dos plugins `updater`, `process` e `opener`, e as duas permissões novas. Nenhuma permissão `opener:*`.
+2. [ ] `get_app_info`: converte `bundle_type()` em `PackageKind` e lê `APPIMAGE` do ambiente do Tauri.
+3. [ ] `check_remote_release`: `ureq` com timeout de 10 s em `spawn_blocking`, mais as funções do core.
+4. [ ] `open_releases_page`, `is_analysis_running` e `stop_analyses`.
+
+Verificar: `cargo test --workspace` e `cargo fmt --check`. O `src-tauri` **não compila no container**: a compilação é conferida no Windows pelo script local (Fatia 5) antes do merge, e isso deve constar no relatório do QA.
+
+## Fatia 4 — UI
+
+Copiar `ui/`, sem `node_modules` e `dist`, para `/tmp/chess-review-ui-test` e testar lá. Um teste por vez:
+
+1. [ ] `api/tauri.ts`: `checkForAppUpdate` nos dois modos, progresso e `relaunch()` só depois de `install()` resolver.
+2. [ ] `UpdateBanner`: os dois banners, progresso, erro, "Tentar novamente" e "Abrir Releases".
+3. [ ] Análise em andamento: aviso antes do download, nova checagem antes de instalar, "Depois" e `stopAnalyses` antes de `install`.
+4. [ ] `App`: verificação silenciosa ao abrir.
+5. [ ] `SettingsScreen`: versão atual e os três resultados.
+6. [ ] Estilos do banner em `styles.css`.
+
+Verificar, na cópia: `npm install && npm test && npm run build`.
+
+## Fatia 5 — Pipeline e script local
+
+1. [ ] `scripts/release-assets.sh`, Red → Green com `scripts/tests/release-assets.test.sh`: tag divergente, `.sig` ausente, `.sig` vazio, renomeação e `latest.json` conferido com `jq`.
+2. [ ] `release.yml`:
+   - job `validate` com `release-assets.sh check`, do qual os builds dependem;
+   - secrets só no passo `tauri build`, com falha clara se a chave estiver vazia;
+   - `.sig` incluídos nos artefatos dos dois builds;
+   - `publish-release` com checkout, `release-assets.sh prepare` antes do upload e notas com os nomes corretos;
+   - `inputs.tag` sem valor padrão.
+3. [ ] Script `.ps1`: `--no-sign`, sem publicação e sem `-Tag`. Ajustar o texto do `.cmd`.
+4. [ ] **Usuário, no Windows:** rodar o script na branch, sem a chave. Deve compilar, gerar os pacotes em `dist-release/` e não publicar (critério 11).
+
+Verificar: `bash scripts/tests/release-assets.test.sh`, sintaxe YAML do workflow e `cargo test --workspace`.
+
+Depois das fatias: QA → Docs Agent (README, CHANGELOG) → Ops Agent → Reviewer → merge. A spec só passa a `Implementada` depois da Fase 7.
+
+## Fase 6 — Release `v0.2.0`
+
+1. [ ] Criar a tag `v0.2.0` na `main` e acompanhar o Actions. É a primeira prova de que ele roda no repositório novo. Se falhar por limite de uso, parar e avisar o usuário; **não** publicar binários gerados localmente.
+2. [ ] Conferir os assets (critério 5).
+3. [ ] Conferir o acesso anônimo (critério 6). O `curl` abaixo não envia token:
+
+   ```bash
+   REPO="<dono/repo>"; TAG="v0.2.0"
+   curl -fsSL "https://github.com/$REPO/releases/latest/download/latest.json" -o /tmp/latest.json
+   jq -e --arg v "${TAG#v}" '.version == $v' /tmp/latest.json
+   jq -r '.platforms[].url' /tmp/latest.json | while read -r url; do
+     curl -fsSL -o /dev/null -w '%{http_code} %{url_effective}\n' -r 0-0 "$url" || echo "FALHOU: $url"
+   done
+   ```
+
+   O pedido parcial (`-r 0-0`) pode responder 206 em vez de 200, e os dois valem.
+4. [ ] **Usuário, no Windows:** copiar o banco, instalar a `0.2.0` por cima da `0.1.0` sem marcar remoção de dados e conferir o critério 7.
+
+## Fase 7 — Prova do botão com a `v0.2.1`
+
+1. [ ] Manter a `0.2.0` pública instalada no Windows e, no Linux, o AppImage da `0.2.0`. Ter também o portátil e o pacote Arch da `0.2.0`.
+2. [ ] Subir as cinco versões para `0.2.1` com entrada no CHANGELOG, pelo fluxo curto de PR, e publicar a tag `v0.2.1`.
+3. [ ] Repetir a conferência anônima com `TAG="v0.2.1"`.
+4. [ ] **Usuário:** executar os critérios 8, 9 e 10. O critério 9 consome a atualização do Windows; para repetir o teste, reinstalar a `0.2.0`.
+5. [ ] Se falhar, corrigir em uma versão seguinte. Quem estiver em uma versão com updater quebrado precisará de instalação manual.
+6. [ ] Spec `Implementada` e plano `Concluído`.

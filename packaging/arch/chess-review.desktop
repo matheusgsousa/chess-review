@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Chess Review
+Comment=Revisão lance a lance de partidas de xadrez com Stockfish
+Exec=/usr/bin/chess-review
+Icon=chess-review
+Terminal=false
+Type=Application
+Categories=Game;BoardGame;
+StartupWMClass=chess-review

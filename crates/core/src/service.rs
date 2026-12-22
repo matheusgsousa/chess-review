@@ -1,0 +1,346 @@
+//! Camada de aplicação (`AppService`): orquestra persistência, sincronização, análise e revisão.
+
+use crate::book::OpeningBook;
+use crate::chesscom::{sync_recent, ChessComSource, SyncError};
+use crate::classify::{classify, ClassifyError, PlyReview};
+use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
+use crate::pgn::{parse_pgn, Color, Game, PgnError};
+use crate::store::{import_pgn as store_import_pgn, GameRow, ImportReport, Store, StoreError};
+use shakmaty::fen::Fen;
+use shakmaty::{CastlingMode, Chess, Position};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+const DEFAULT_DEPTH: u32 = 18;
+const DEFAULT_THREADS: u32 = 2;
+const DEFAULT_HASH_MB: u32 = 128;
+
+fn default_threads() -> u32 {
+    DEFAULT_THREADS
+}
+
+fn default_hash_mb() -> u32 {
+    DEFAULT_HASH_MB
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    pub stockfish_path: String,
+    pub depth: u32,
+    #[serde(default = "default_threads")]
+    pub threads: u32,
+    #[serde(default = "default_hash_mb")]
+    pub hash_mb: u32,
+    /// Vazio = nenhum perfil informado (a sincronização fica desativada).
+    pub chesscom_user: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            stockfish_path: String::new(),
+            depth: DEFAULT_DEPTH,
+            threads: DEFAULT_THREADS,
+            hash_mb: DEFAULT_HASH_MB,
+            chesscom_user: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PlyData {
+    pub number: usize,
+    pub color: Color,
+    pub san: String,
+    pub uci: String,
+    pub fen_before: String,
+    pub fen_after: String,
+    pub clock_ms: Option<u32>,
+    pub review: Option<PlyReview>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ReviewPayload {
+    pub game_id: i64,
+    pub white: String,
+    pub black: String,
+    pub white_elo: Option<u32>,
+    pub black_elo: Option<u32>,
+    pub result: String,
+    pub date: Option<String>,
+    pub link: Option<String>,
+    pub time_control: Option<String>,
+    pub analysed: bool,
+    pub accuracy_white: Option<f32>,
+    pub accuracy_black: Option<f32>,
+    pub plies: Vec<PlyData>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("partida {0} não encontrada")]
+    NotFound(i64),
+    #[error("análise cancelada")]
+    Cancelled,
+    #[error("configuração inválida: {0}")]
+    InvalidSettings(String),
+    #[error("informe seu usuário do chess.com em Configurações para sincronizar suas partidas")]
+    MissingUser,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+    #[error(transparent)]
+    Pgn(#[from] PgnError),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    #[error(transparent)]
+    Classify(#[from] ClassifyError),
+}
+
+pub struct AppService<'a> {
+    store: &'a Store,
+    book: &'a OpeningBook,
+}
+
+impl<'a> AppService<'a> {
+    pub fn new(store: &'a Store, book: &'a OpeningBook) -> Self {
+        Self { store, book }
+    }
+
+    pub fn get_settings(&self) -> Result<Settings, ServiceError> {
+        let stockfish_path = self
+            .store
+            .get_setting("stockfish_path")?
+            .unwrap_or_default();
+        let depth = self
+            .store
+            .get_setting("depth")?
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&d| d >= 1)
+            .unwrap_or(DEFAULT_DEPTH);
+        let threads = self
+            .store
+            .get_setting("threads")?
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|t| (1..=64).contains(t))
+            .unwrap_or(DEFAULT_THREADS);
+        let hash_mb = self
+            .store
+            .get_setting("hash_mb")?
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|h| (16..=4096).contains(h))
+            .unwrap_or(DEFAULT_HASH_MB);
+        let chesscom_user = self.store.get_setting("chesscom_user")?.unwrap_or_default();
+        Ok(Settings {
+            stockfish_path,
+            depth,
+            threads,
+            hash_mb,
+            chesscom_user,
+        })
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<(), ServiceError> {
+        if settings.depth < 1 {
+            return Err(ServiceError::InvalidSettings(
+                "a profundidade deve ser maior ou igual a 1".to_string(),
+            ));
+        }
+        if !(1..=64).contains(&settings.threads) {
+            return Err(ServiceError::InvalidSettings(
+                "as threads devem estar entre 1 e 64".to_string(),
+            ));
+        }
+        if !(16..=4096).contains(&settings.hash_mb) {
+            return Err(ServiceError::InvalidSettings(
+                "a memória hash (MB) deve estar entre 16 e 4096".to_string(),
+            ));
+        }
+        self.store
+            .set_setting("stockfish_path", settings.stockfish_path.trim())?;
+        self.store
+            .set_setting("depth", &settings.depth.to_string())?;
+        self.store
+            .set_setting("threads", &settings.threads.to_string())?;
+        self.store
+            .set_setting("hash_mb", &settings.hash_mb.to_string())?;
+        self.store
+            .set_setting("chesscom_user", settings.chesscom_user.trim())?;
+        Ok(())
+    }
+
+    pub fn sync_games(
+        &self,
+        source: &dyn ChessComSource,
+        today: (u16, u8),
+    ) -> Result<ImportReport, ServiceError> {
+        let settings = self.get_settings()?;
+        if settings.chesscom_user.is_empty() {
+            return Err(ServiceError::MissingUser);
+        }
+        Ok(sync_recent(
+            source,
+            self.store,
+            &settings.chesscom_user,
+            today,
+        )?)
+    }
+
+    pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {
+        Ok(store_import_pgn(self.store, text)?)
+    }
+
+    pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
+        Ok(self.store.list_games()?)
+    }
+
+    pub fn get_review(&self, game_id: i64) -> Result<ReviewPayload, ServiceError> {
+        let game = self.load_game(game_id)?;
+        let expected = game.moves.len() + 1;
+        let evals = self
+            .store
+            .get_analysis(game_id)?
+            .filter(|e| e.len() == expected);
+        self.build_review_payload(game_id, &game, evals.as_deref())
+    }
+
+    pub fn analyse_game(
+        &self,
+        game_id: i64,
+        engine: &mut dyn Engine,
+        cancel: Arc<AtomicBool>,
+        mut on_progress: impl FnMut(usize, usize),
+    ) -> Result<ReviewPayload, ServiceError> {
+        let game = self.load_game(game_id)?;
+        let fens = collect_fens(&game);
+        let total = fens.len();
+
+        let existing = self.store.get_analysis(game_id)?;
+        if let Some(ref evals) = existing {
+            if evals.len() == total {
+                return self.build_review_payload(game_id, &game, Some(evals));
+            }
+        }
+
+        let settings = self.get_settings()?;
+        let limit = Limit::Depth(settings.depth);
+        let mut evals = existing.filter(|e| e.len() < total).unwrap_or_default();
+
+        for fen in &fens[evals.len()..] {
+            if cancel.load(Ordering::Relaxed) {
+                if !evals.is_empty() {
+                    self.store.save_analysis(game_id, &evals)?;
+                }
+                return Err(ServiceError::Cancelled);
+            }
+            let analysis = analyse_position(engine, fen, limit)?;
+            evals.push(analysis);
+            on_progress(evals.len(), total);
+        }
+
+        self.store.save_analysis(game_id, &evals)?;
+        self.build_review_payload(game_id, &game, Some(&evals))
+    }
+
+    fn load_game(&self, game_id: i64) -> Result<Game, ServiceError> {
+        let pgn = self
+            .store
+            .game_pgn(game_id)?
+            .ok_or(ServiceError::NotFound(game_id))?;
+        let mut games = parse_pgn(&pgn)?;
+        if games.is_empty() {
+            return Err(ServiceError::NotFound(game_id));
+        }
+        Ok(games.remove(0))
+    }
+
+    fn build_review_payload(
+        &self,
+        game_id: i64,
+        game: &Game,
+        evals: Option<&[Analysis]>,
+    ) -> Result<ReviewPayload, ServiceError> {
+        let review = evals.map(|e| classify(game, e, self.book)).transpose()?;
+        let (analysed, accuracy_white, accuracy_black, ply_reviews) = match review {
+            Some(r) => (
+                true,
+                Some(r.accuracy_white),
+                Some(r.accuracy_black),
+                r.plies.into_iter().map(Some).collect::<Vec<_>>(),
+            ),
+            None => (false, None, None, vec![None; game.moves.len()]),
+        };
+
+        let plies = game
+            .moves
+            .iter()
+            .zip(ply_reviews)
+            .enumerate()
+            .map(|(i, (m, rev))| PlyData {
+                number: i + 1,
+                color: m.color,
+                san: m.san.clone(),
+                uci: m.uci.clone(),
+                fen_before: m.fen_before.clone(),
+                fen_after: m.fen_after.clone(),
+                clock_ms: m.clock_ms,
+                review: rev,
+            })
+            .collect();
+
+        Ok(ReviewPayload {
+            game_id,
+            white: game.headers.white.clone(),
+            black: game.headers.black.clone(),
+            white_elo: game.headers.white_elo,
+            black_elo: game.headers.black_elo,
+            result: game.headers.result.clone(),
+            date: game.headers.date.clone(),
+            link: game.headers.link.clone(),
+            time_control: game.headers.time_control.clone(),
+            analysed,
+            accuracy_white,
+            accuracy_black,
+            plies,
+        })
+    }
+}
+
+fn collect_fens(game: &Game) -> Vec<String> {
+    let mut fens: Vec<String> = game.moves.iter().map(|m| m.fen_before.clone()).collect();
+    if let Some(last) = game.moves.last() {
+        fens.push(last.fen_after.clone());
+    } else {
+        fens.push(Fen::default().to_string());
+    }
+    fens
+}
+
+fn analyse_position(
+    engine: &mut dyn Engine,
+    fen: &str,
+    limit: Limit,
+) -> Result<Analysis, EngineError> {
+    match engine.analyse(fen, limit) {
+        Ok(a) => Ok(a),
+        Err(EngineError::NoLegalMove) => {
+            let is_mate = fen
+                .parse::<Fen>()
+                .ok()
+                .and_then(|f| f.into_position::<Chess>(CastlingMode::Standard).ok())
+                .is_some_and(|p| p.is_checkmate());
+            Ok(Analysis {
+                score: if is_mate {
+                    Score::Mate(0)
+                } else {
+                    Score::Cp(0)
+                },
+                best_uci: String::new(),
+                pv: Vec::new(),
+                depth: 0,
+            })
+        }
+        Err(e) => Err(e),
+    }
+}

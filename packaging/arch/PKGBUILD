@@ -1,0 +1,31 @@
+# Maintainer: Chess Review contributors
+pkgname=chess-review
+pkgver=${PKGVER:-0.1.0}
+pkgrel=1
+pkgdesc="Revisão lance a lance de partidas de xadrez com Stockfish 19 embutido"
+arch=('x86_64')
+url="https://github.com/matheusgsousa/chess-review"
+license=('MIT' 'GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gtk3')
+options=('!strip' '!debug')
+
+package() {
+  local root="${CHESS_REVIEW_ROOT:-$startdir/../..}"
+
+  install -Dm755 "$root/src-tauri/target/release/chess-review" \
+    "$pkgdir/usr/bin/chess-review"
+
+  install -Dm755 "$root/src-tauri/resources/stockfish" \
+    "$pkgdir/usr/lib/chess-review/resources/stockfish"
+
+  if [ -f "$root/src-tauri/resources/COPYING" ]; then
+    install -Dm644 "$root/src-tauri/resources/COPYING" \
+      "$pkgdir/usr/share/licenses/$pkgname/COPYING.stockfish"
+  fi
+
+  install -Dm644 "$root/packaging/arch/chess-review.desktop" \
+    "$pkgdir/usr/share/applications/chess-review.desktop"
+
+  install -Dm644 "$root/src-tauri/icons/128x128.png" \
+    "$pkgdir/usr/share/icons/hicolor/128x128/apps/chess-review.png"
+}

@@ -1,0 +1,16 @@
+# Temporary agent workspace (handoff state, scratch scripts, transient artifacts)
+.agent-workspace/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+target/
+node_modules/
+dist/
+*.db
+*.tsbuildinfo
+dist-release/
+src-tauri/resources/stockfish
+src-tauri/resources/stockfish.exe
+src-tauri/resources/COPYING
