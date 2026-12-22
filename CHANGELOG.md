@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+Versão sem mudanças no uso do app. Serve para provar a atualização pelo botão a partir da `0.2.0`.
+
 ## 0.2.0
 
 Quem usa a `0.1.0` precisa instalar esta versão à mão, uma única vez. Veja [Atualização](README.md#atualização).

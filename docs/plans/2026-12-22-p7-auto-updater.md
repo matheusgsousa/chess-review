@@ -78,9 +78,9 @@ Depois das fatias: QA → Docs Agent (README, CHANGELOG) → Ops Agent → Revie
 
 ## Fase 6 — Release `v0.2.0`
 
-1. [ ] Criar a tag `v0.2.0` na `main` e acompanhar o Actions. É a primeira prova de que ele roda no repositório novo. Se falhar por limite de uso, parar e avisar o usuário; **não** publicar binários gerados localmente.
-2. [ ] Conferir os assets (critério 5).
-3. [ ] Conferir o acesso anônimo (critério 6). O `curl` abaixo não envia token:
+1. [x] Criar a tag `v0.2.0` na `main` e acompanhar o Actions. É a primeira prova de que ele roda no repositório novo. Se falhar por limite de uso, parar e avisar o usuário; **não** publicar binários gerados localmente.
+2. [x] Conferir os assets (critério 5).
+3. [x] Conferir o acesso anônimo (critério 6). O `curl` abaixo não envia token:
 
    ```bash
    REPO="<dono/repo>"; TAG="v0.2.0"
@@ -92,7 +92,7 @@ Depois das fatias: QA → Docs Agent (README, CHANGELOG) → Ops Agent → Revie
    ```
 
    O pedido parcial (`-r 0-0`) pode responder 206 em vez de 200, e os dois valem.
-4. [ ] **Usuário, no Windows:** copiar o banco, instalar a `0.2.0` por cima da `0.1.0` sem marcar remoção de dados e conferir o critério 7.
+4. [x] **Usuário, no Windows:** copiar o banco, instalar a `0.2.0` por cima da `0.1.0` sem marcar remoção de dados e conferir o critério 7.
 
 ## Fase 7 — Prova do botão com a `v0.2.1`
 
