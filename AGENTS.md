@@ -4,34 +4,41 @@ Instruções para qualquer agente de IA neste repositório. Esta é a fonte úni
 
 ## Objetivo
 
-App desktop (Windows) que gera revisão lance a lance de partidas do chess.com (Melhor, Erro, Erro grave, Livro...) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
+App desktop (Windows e Linux) que gera revisão lance a lance de partidas do chess.com (Melhor, Erro, Erro grave, Livro...) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
 
 ## Stack
 
 - Rust (workspace Cargo: `crates/core`, `src-tauri`) + Tauri 2; UI em React + TypeScript + Vite (português BR).
-- SQLite local (`rusqlite`); Stockfish externo via UCI (instalado pelo usuário); API pública do chess.com (somente leitura).
+- SQLite local (`rusqlite`); Stockfish via UCI (o 19 vem embutido nos pacotes de Release, e o usuário pode escolher outro); API pública do chess.com (somente leitura).
+- Atualização pelo app com `tauri-plugin-updater`, a partir do `latest.json` da Release. As Releases são publicadas só pelo GitHub Actions ([README.md](README.md#como-publicar-uma-versão)).
 
 ## Como rodar localmente
 
 ```bash
 cd ui && npm install
-npm run tauri dev   # (a partir da P5; no Windows)
+npm run tauri dev   # no Windows
 ```
 
-Variáveis de ambiente: veja `.env.example`. Nunca leia nem grave o `.env` real.
+O app não exige variáveis de ambiente, por isso não há `.env.example`. Nunca leia nem grave o `.env` real.
 
 ## Como testar
 
 ```bash
 cargo test --workspace        # núcleo Rust
-cd ui && npm test             # UI (a partir da P5)
+bash scripts/tests/release-assets.test.sh   # script da Release (precisa do jq)
+cd ui && npm test             # UI
 ```
+
+O `src-tauri` não compila no container, por falta do `webkit2gtk`. Quem o compila é o CI (`.github/workflows/ci.yml`), em Windows e Linux, em cada PR para a `main`. No container, rode o `npm` numa cópia de `ui/`, nunca na própria pasta, porque o `package-lock.json` é compartilhado com o Windows.
 
 ## Estrutura
 
-- `crates/core/`: lógica pura (PGN, UCI, classificação, SQLite, sync).
+- `crates/core/`: lógica pura (PGN, UCI, classificação, SQLite, sync, regras de atualização).
 - `src-tauri/`: comandos e eventos Tauri finos.
 - `ui/`: frontend React.
+- `scripts/`: `release-assets.sh` (confere a tag, renomeia os pacotes e gera o `latest.json`), seus testes em `scripts/tests/` e o script do Windows, que só gera pacotes locais sem assinatura.
+- `packaging/arch/`: pacote Arch.
+- `.github/workflows/`: `ci.yml` (PR e `main`, sem secrets) e `release.yml` (tag `vX.Y.Z`).
 - `docs/`: specs, planos e decisões.
 
 ## Guardrails de Segurança e Arquitetura

@@ -2,13 +2,22 @@
 
 Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplos pontos que podem ser atacados um por um para fechar um escopo único — deve ter sua especificação registrada aqui antes da implementação (`AAAA-MM-DD-<nome-da-feature>.md`), servindo como histórico e contrato rastreável entre os agentes (`Planner`, `Implementer`, `Reviewer`, `QA`, `Docs Agent`, `Ops Agent`).
 
+## Índice
+
+| Spec | Status |
+|---|---|
+| [Design geral e MVP (P1 a P5)](2026-12-21-chess-review-design.md) | Aprovada |
+| [P5: UI e camada de aplicação](2026-12-22-p5-tauri-ui.md) | Implementada |
+| [P6: Releases plug-and-play](2026-12-22-p6-plug-and-play-releases.md) | Implementada |
+| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Em implementação |
+
 ## Template obrigatório de Spec
 
 ```markdown
 # Spec: <título da feature ou porção>
 
 - **Data:** AAAA-MM-DD
-- **Status:** Draft | Aprovada | Implementada
+- **Status:** Draft | Aprovada | Em implementação | Implementada
 
 ## 1. Contexto
 <Onde isso roda, stack, constraints (restrições), ambiente, dependências e estado atual do sistema relacionado à mudança.>

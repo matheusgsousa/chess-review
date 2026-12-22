@@ -2,7 +2,7 @@
 
 - **Spec:** [2026-12-22-p7-auto-updater.md](../specs/2026-12-22-p7-auto-updater.md)
 - **Branch:** `feat/auto-updater`, criada da `main` do repositório novo
-- **Status:** Em execução (sinal dado em 2026-12-22)
+- **Status:** Em implementação (sinal dado em 2026-12-22)
 
 **Cuidados:** nunca rodar `npm` em `ui/` nem tocar em `ui/package-lock.json`. Nunca ler nem imprimir a chave privada. Cada fatia termina com a suíte verde, commit e push.
 
@@ -71,6 +71,8 @@ Verificar, na cópia: `npm install && npm test && npm run build`.
 5. [ ] **Usuário, no Windows (opcional antes do merge):** rodar o script local e conferir o critério 11.
 
 Verificar: `bash scripts/tests/release-assets.test.sh`, sintaxe YAML do workflow e `cargo test --workspace`.
+
+O CI do PR passou no commit `6fda303`, inclusive a compilação do `src-tauri` em Windows e Linux. As diferenças entre o plano e o código estão na seção 7 da spec.
 
 Depois das fatias: QA → Docs Agent (README, CHANGELOG) → Ops Agent → Reviewer → merge. A spec só passa a `Implementada` depois da Fase 7.
 

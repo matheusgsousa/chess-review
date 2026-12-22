@@ -13,6 +13,8 @@
 
 ### Estado real e pré-requisitos
 
+Situação ao escrever a spec. A atual está na [seção 7](#7-registro-da-implementação).
+
 - O repositório foi recriado e hoje está **privado e vazio**. Ele será público, com um único commit inicial, depois da limpeza de dados pessoais. Com o repositório privado, o endpoint anônimo responde 404 e o updater não funciona.
 - A release `v0.1.0` e o secret `TAURI_SIGNING_PRIVATE_KEY` ficaram no repositório antigo, arquivado e privado. O secret precisa ser **recriado** no novo.
 - O Actions falhou no repositório privado por limite de uso da conta. Espera-se que rode no público, mas isso **não foi verificado**.
@@ -288,3 +290,27 @@ Saída 0 em sucesso. Em falha, saída diferente de 0 e motivo em stderr.
 - **Troca de `identifier` (critério 7):** o código do NSIS indica atualização no lugar, mas isso não foi executado. Antes, copiar o banco. Se o instalador oferecer desinstalar a versão anterior, **não** marcar a remoção de dados.
 - **Fabricante exibido:** sem `bundle.publisher`, o Tauri usa a segunda parte do `identifier`, que passa a ser `github`. Isso não muda a pasta de instalação.
 - **SmartScreen:** o instalador não tem certificado do Windows e pode gerar aviso na instalação manual.
+
+## 7. Registro da implementação
+
+### Situação em 2026-12-22
+
+- O repositório é público, e o secret `TAURI_SIGNING_PRIVATE_KEY` foi recriado. A chave não tem senha.
+- O Actions roda no repositório novo. O CI do PR passou no commit `6fda303` e compilou o app, sem assinatura, em Windows e Linux.
+- O `release.yml` ainda não rodou. Os critérios 5 a 10 dependem das Releases `v0.2.0` e `v0.2.1` (Fases 6 e 7 do plano), e o critério 11, de uma execução no Windows. Por isso a spec continua "Em implementação".
+
+### Diferenças em relação ao contrato
+
+| Ponto | Contrato | Código | Motivo |
+|---|---|---|---|
+| Comandos (5.2) | `get_app_info()` e `check_remote_release()` sem parâmetros | os dois recebem `app: AppHandle` | a versão vem de `app.package_info()`, e `APPIMAGE`, de `app.env()`. A UI chama os comandos do mesmo jeito |
+| API da UI (5.4) | só `checkForAppUpdate()` devolve os dados do app | há também `getAppInfo()`, e o retorno da verificação tem nome, `UpdateCheck` | Configurações mostra a versão atual sem consultar a rede |
+| Cancelamento (5.2) | o mapa `cancellations` "já existe" | cada partida passa a ter uma lista de sinais | a mesma partida pode ter duas análises, se o usuário sair da tela e analisar de novo. Com um sinal só, `stop_analyses` perderia a primeira |
+| Aviso de fechamento (2.4) | exibido no Windows | exibido também no AppImage | a UI não distingue o sistema, e nos dois casos o app fecha. No AppImage, ele reabre sozinho |
+| Versão encontrada (2.3) | não especificado | a primeira versão encontrada vale até o app ser fechado | trocar a atualização durante um download perderia o pacote em andamento |
+
+**Efeito da versão fixa:** se uma Release sair com o app aberto e outra versão já no banner, a verificação manual cita a mais nova, mas o banner continua com a primeira. Reabrir o app resolve.
+
+### Acréscimo
+
+- `.github/workflows/ci.yml`, previsto no plano e ausente dos requisitos: em PR e push na `main`, sem secrets, roda os testes e compila o app com `--no-sign`.

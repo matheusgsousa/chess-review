@@ -1,6 +1,20 @@
 # Changelog
 
-## Não lançado
+## 0.2.0
+
+Quem usa a `0.1.0` precisa instalar esta versão à mão, uma única vez. Veja [Atualização](README.md#atualização).
+
+- feat(updater): o app avisa quando há versão nova, ao abrir e em **Configurações → Atualizações**. No Windows instalado e no AppImage, o botão **Atualizar agora** baixa, confere a assinatura e instala. No portátil e no pacote Arch, o aviso leva à página de Releases.
+- feat(updater): se houver uma análise em andamento, o app pergunta antes de interrompê-la e salva as posições já analisadas.
+- fix(tauri): cancelar a análise de uma partida para todas as análises abertas dela, inclusive as iniciadas antes de sair da tela e voltar.
+- ci(release): a versão vem da tag, que precisa ser igual à do app. Os pacotes que se atualizam são assinados, têm nomes sem espaço, e a Release passa a incluir o `latest.json`.
+- ci: cada PR roda os testes do núcleo, da UI e do script da Release e compila o app em Windows e Linux.
+- chore(scripts): `publicar-release-windows.cmd` só gera pacotes locais, sem assinar nem publicar. O parâmetro `-Tag` saiu.
+- feat(app): o usuário do chess.com deixa de ter valor padrão e passa a ser informado em Configurações. Sem ele, a lista mostra as partidas locais com um convite para configurar, e a sincronização não consulta a rede.
+- feat(app): o identificador do app muda para `io.github.chess-review`. O banco local de versões anteriores é copiado para o novo diretório de dados na primeira abertura, e o original é mantido. Se ele estiver inacessível, o app abre com um banco novo e junta os dados antigos numa abertura seguinte, sem substituir os novos.
+- chore: fixtures, testes, empacotamento e documentação passam a usar apenas dados fictícios, inclusive uma partida de exemplo inventada (lances e relógios).
+
+## 0.1.0
 
 - feat(core): P1, leitura de PGN do chess.com (`parse_pgn`): cabeçalhos, lances SAN/UCI, FEN antes/depois e relógio.
 - feat(core): P2, cliente UCI (`UciEngine`, trait `Engine`): análise por profundidade ou tempo, pontuação cp/mate, melhor lance e linha principal; erros claros (binário ausente, motor morto, timeout, sem lances legais).
@@ -9,6 +23,3 @@
 - feat(p5): camada de aplicação `AppService` em `crates/core/src/service.rs`, casca Tauri 2 em `src-tauri/` (8 comandos + evento `analysis-progress` + cancelamento) e UI em React/TypeScript/Vite em `ui/` (lista de partidas com sincronização e importação de PGN, revisão lance a lance com tabuleiro, gráfico/barra de avaliação, seta de melhor lance e configurações).
 - ci(release): corrige script `tauri` em `ui/package.json` (`cd .. && tauri`), oculta janela de console do Stockfish no Windows (`CREATE_NO_WINDOW`) e adiciona workflow de Release Windows (`.github/workflows/release.yml`).
 - feat(p6): releases plug-and-play para Windows x64 e Omarchy/Arch Linux com Stockfish 19 embutido e resolução automática do motor, comandos `probe_engine` e `import_pgn_file`, seletores nativos na UI (`tauri-plugin-dialog`), configurações de `threads` e `hash_mb` e pacotes Windows (`*-setup.exe` e `chess-review-windows-x64-portable.zip`) e Omarchy/Arch Linux (`.AppImage` e `.pkg.tar.zst`).
-- feat(app): o usuário do chess.com deixa de ter valor padrão e passa a ser informado em Configurações. Sem ele, a lista mostra as partidas locais com um convite para configurar, e a sincronização não consulta a rede.
-- feat(app): o identificador do app muda para `io.github.chess-review`. O banco local de versões anteriores é copiado para o novo diretório de dados na primeira abertura, e o original é mantido. Se ele estiver inacessível, o app abre com um banco novo e junta os dados antigos numa abertura seguinte, sem substituir os novos.
-- chore: fixtures, testes, empacotamento e documentação passam a usar apenas dados fictícios, inclusive uma partida de exemplo inventada (lances e relógios).
