@@ -62,3 +62,27 @@ fn se_a_analise_nao_para_a_tempo_novas_continuam_permitidas() {
 
     assert!(registry.begin(2).is_ok());
 }
+
+#[test]
+fn liberar_durante_a_espera_interrompe_a_parada_e_nao_religa_o_bloqueio() {
+    let registry = AnalysisRegistry::default();
+    let running = registry.begin(1).unwrap();
+    let flag = running.cancel_flag();
+    let waiting = {
+        let registry = registry.clone();
+        std::thread::spawn(move || registry.stop_all(LONG))
+    };
+    while !flag.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // A tela foi recarregada: a análise ainda não terminou.
+    registry.allow_new();
+
+    assert_eq!(
+        waiting.join().unwrap(),
+        Err(AnalysisError::UpdateInterrupted)
+    );
+    drop(running);
+    assert!(registry.begin(2).is_ok());
+}

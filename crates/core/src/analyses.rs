@@ -10,6 +10,8 @@ use std::time::Duration;
 pub enum AnalysisError {
     #[error("há uma atualização do aplicativo em andamento")]
     UpdateInProgress,
+    #[error("a atualização foi interrompida")]
+    UpdateInterrupted,
     #[error("a análise em andamento não parou em {} segundos", .0.as_secs())]
     StillRunning(Duration),
 }
@@ -25,7 +27,8 @@ struct State {
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
-    finished: Condvar,
+    /// Avisa que uma análise terminou ou que o bloqueio foi desfeito.
+    changed: Condvar,
 }
 
 impl Shared {
@@ -68,7 +71,8 @@ impl AnalysisRegistry {
     }
 
     /// Cancela todas as análises e espera terminarem. Em sucesso, novas análises
-    /// ficam recusadas até `allow_new`. Se o tempo acabar, nada fica bloqueado.
+    /// ficam recusadas até `allow_new`. Em erro, nada fica bloqueado: o tempo
+    /// acabou, ou `allow_new` foi chamado durante a espera.
     pub fn stop_all(&self, timeout: Duration) -> Result<(), AnalysisError> {
         let mut state = self.0.lock();
         state.blocked = true;
@@ -77,9 +81,12 @@ impl AnalysisRegistry {
         }
         let (mut state, _) = self
             .0
-            .finished
-            .wait_timeout_while(state, timeout, |s| !s.running.is_empty())
+            .changed
+            .wait_timeout_while(state, timeout, |s| s.blocked && !s.running.is_empty())
             .unwrap_or_else(|e| e.into_inner());
+        if !state.blocked {
+            return Err(AnalysisError::UpdateInterrupted);
+        }
         if state.running.is_empty() {
             return Ok(());
         }
@@ -89,6 +96,7 @@ impl AnalysisRegistry {
 
     pub fn allow_new(&self) {
         self.0.lock().blocked = false;
+        self.0.changed.notify_all();
     }
 }
 
@@ -114,6 +122,6 @@ impl Drop for RunningAnalysis {
                 state.running.remove(&self.game_id);
             }
         }
-        self.shared.finished.notify_all();
+        self.shared.changed.notify_all();
     }
 }

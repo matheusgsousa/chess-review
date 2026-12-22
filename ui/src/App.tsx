@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
+import { allowAnalyses, checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
@@ -25,6 +25,19 @@ export function App() {
 
   const handleUpdatingChange = useCallback((busy: boolean) => {
     updating.current = busy;
+  }, []);
+
+  // Recarregar a tela durante uma atualização perde o fluxo que liberaria as
+  // análises. Ao montar não há instalação conduzida por esta tela, então libera.
+  useEffect(() => {
+    async function releaseAnalyses() {
+      try {
+        await allowAnalyses();
+      } catch {
+        // Sem efeito para quem não estava atualizando.
+      }
+    }
+    void releaseAnalyses();
   }, []);
 
   useEffect(() => {
