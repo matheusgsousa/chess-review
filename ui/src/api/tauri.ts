@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+
+const UPDATE_CHECK_TIMEOUT_MS = 10_000;
 
 export type Color = "White" | "Black";
 
@@ -155,4 +159,96 @@ export function onAnalysisProgress(
   return listen<AnalysisProgress>("analysis-progress", (event) => {
     handler(event.payload);
   });
+}
+
+export interface AppInfoDto {
+  version: string;
+  can_self_update: boolean;
+}
+
+export interface AvailableUpdate {
+  version: string;
+  notes: string | null;
+  /** Ausentes quando `can_self_update` é false. */
+  download?: (onProgress: (percent: number | null) => void) => Promise<void>;
+  /**
+   * Windows: o app encerra durante a chamada. Linux: chama relaunch() ao terminar.
+   * Se a promessa resolve com o app ainda aberto, a atualização está instalada e
+   * só falta fechar e abrir o app.
+   */
+  install?: () => Promise<void>;
+}
+
+export interface UpdateCheck {
+  appInfo: AppInfoDto;
+  update: AvailableUpdate | null;
+}
+
+export function getAppInfo(): Promise<AppInfoDto> {
+  return invoke<AppInfoDto>("get_app_info");
+}
+
+/** Baixa o pacote e avisa a cada mudança na porcentagem (null = tamanho desconhecido). */
+async function downloadWithProgress(
+  update: Update,
+  onProgress: (percent: number | null) => void,
+): Promise<void> {
+  let total = 0;
+  let received = 0;
+  let last: number | null | undefined;
+  await update.download((event) => {
+    if (event.event === "Finished") return;
+    if (event.event === "Started") {
+      total = event.data.contentLength ?? 0;
+    } else {
+      received += event.data.chunkLength;
+    }
+    const percent = total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : null;
+    if (percent !== last) {
+      last = percent;
+      onProgress(percent);
+    }
+  });
+}
+
+export async function checkForAppUpdate(): Promise<UpdateCheck> {
+  const appInfo = await getAppInfo();
+  if (appInfo.can_self_update) {
+    const found = await check({ timeout: UPDATE_CHECK_TIMEOUT_MS });
+    return {
+      appInfo,
+      update: found && {
+        version: found.version,
+        notes: found.body ?? null,
+        download: (onProgress) => downloadWithProgress(found, onProgress),
+        install: async () => {
+          await found.install();
+          try {
+            await relaunch();
+          } catch {
+            // A versão nova já está gravada: falta só fechar e abrir o app.
+          }
+        },
+      },
+    };
+  }
+  const update = await invoke<AvailableUpdate | null>("check_remote_release");
+  return { appInfo, update };
+}
+
+export function openReleasesPage(): Promise<void> {
+  return invoke<void>("open_releases_page");
+}
+
+export function isAnalysisRunning(): Promise<boolean> {
+  return invoke<boolean>("is_analysis_running");
+}
+
+/** Em sucesso, o app recusa novas análises até `allowAnalyses`. */
+export function stopAnalyses(): Promise<void> {
+  return invoke<void>("stop_analyses");
+}
+
+export function allowAnalyses(): Promise<void> {
+  return invoke<void>("allow_analyses");
 }

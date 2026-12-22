@@ -4,13 +4,21 @@ Cada spec aprovada em [../specs/](../specs/README.md) pode ter um plano passo a 
 
 Rascunhos, scripts de investigação e o `handoff.md` não entram aqui. Eles ficam em `.agent-workspace/`, que é ignorado pelo Git.
 
+## Índice
+
+| Plano | Status |
+|---|---|
+| [P5: UI e camada de aplicação](2026-12-22-p5-tauri-ui.md) | Concluído |
+| [P6: Releases plug-and-play](2026-12-22-p6-plug-and-play-releases.md) | Concluído |
+| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Em implementação |
+
 ## Template de plano
 
 ```markdown
 # Plano: <título da feature>
 
 - **Spec:** docs/specs/<AAAA-MM-DD>-<feature>.md
-- **Status:** Em andamento | Concluído
+- **Status:** Em implementação | Concluído
 
 ## Fatias (TDD: Red → Green)
 

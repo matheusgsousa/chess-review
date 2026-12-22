@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Chess Review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.chess-review",
   "build": {
     "beforeDevCommand": {
@@ -32,6 +32,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "appimage"],
     "resources": ["resources/"],
     "icon": [
@@ -41,5 +42,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBM0FDRTc0OEE4OEI2RUMKUldUc3RvaUtkTTQ2U2dYS3VNUzhwajhrN1B3OXhYQjFFWllVZnBvUDdpTUw5T1VLYThrNjhLeisK",
+      "endpoints": [
+        "https://github.com/matheusgsousa/chess-review/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

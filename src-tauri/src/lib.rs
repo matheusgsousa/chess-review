@@ -1,22 +1,27 @@
+use chess_review_core::analyses::AnalysisRegistry;
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::HttpSource;
 use chess_review_core::data_dir::prepare_db;
 use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
 use chess_review_core::service::{AppService, ReviewPayload, Settings};
 use chess_review_core::store::{GameRow, ImportReport, Store};
+use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::path::BaseDirectory;
+use tauri::utils::config::BundleType;
+use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_ANALYSES_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct AppState {
     db_path: PathBuf,
     book: OpeningBook,
-    cancellations: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    analyses: AnalysisRegistry,
 }
 
 #[derive(Clone, Serialize)]
@@ -159,18 +164,12 @@ async fn analyse_game(
     state: State<'_, AppState>,
     game_id: i64,
 ) -> Result<ReviewPayload, String> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut map = state
-            .cancellations
-            .lock()
-            .map_err(|_| "erro interno de estado".to_string())?;
-        map.insert(game_id, cancel.clone());
-    }
-
+    let running = state.analyses.begin(game_id).map_err(|e| e.to_string())?;
     let db_path = state.db_path.clone();
     let app_for_task = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Primeira variável: só é solta depois que o Stockfish fecha.
+        let running = running;
         let store = open_store(&db_path)?;
         let book = OpeningBook::embedded();
         let svc = AppService::new(&store, &book);
@@ -188,38 +187,30 @@ async fn analyse_game(
             },
         )
         .map_err(|e| e.to_string())?;
-        svc.analyse_game(game_id, &mut engine, cancel, |done, total| {
-            let _ = app.emit(
-                "analysis-progress",
-                ProgressPayload {
-                    game_id,
-                    done,
-                    total,
-                },
-            );
-        })
+        svc.analyse_game(
+            game_id,
+            &mut engine,
+            running.cancel_flag(),
+            |done, total| {
+                let _ = app.emit(
+                    "analysis-progress",
+                    ProgressPayload {
+                        game_id,
+                        done,
+                        total,
+                    },
+                );
+            },
+        )
         .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| format!("erro interno na análise: {e}"));
-
-    if let Ok(mut map) = state.cancellations.lock() {
-        map.remove(&game_id);
-    }
-
-    result?
+    .map_err(|e| format!("erro interno na análise: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn cancel_analysis(state: State<'_, AppState>, game_id: i64) -> Result<(), String> {
-    let map = state
-        .cancellations
-        .lock()
-        .map_err(|_| "erro interno de estado".to_string())?;
-    if let Some(flag) = map.get(&game_id) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    Ok(())
+fn cancel_analysis(state: State<'_, AppState>, game_id: i64) {
+    state.analyses.cancel(game_id);
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -292,9 +283,100 @@ async fn probe_engine(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AppInfoDto {
+    pub version: String,
+    pub can_self_update: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RemoteUpdateDto {
+    pub version: String,
+    pub notes: Option<String>,
+}
+
+fn package_kind() -> PackageKind {
+    match bundle_type() {
+        Some(BundleType::Nsis) => PackageKind::Nsis,
+        Some(BundleType::AppImage) => PackageKind::AppImage,
+        _ => PackageKind::Unknown,
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_app_info(app: AppHandle) -> AppInfoDto {
+    #[cfg(target_os = "linux")]
+    let appimage_env = app.env().appimage.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let appimage_env = false;
+
+    AppInfoDto {
+        version: app.package_info().version.to_string(),
+        can_self_update: updater::can_self_update(package_kind(), appimage_env),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn check_remote_release(app: AppHandle) -> Result<Option<RemoteUpdateDto>, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(CHECK_TIMEOUT))
+            .build()
+            .into();
+        let body = agent
+            .get(updater::manifest_url())
+            .header("User-Agent", "chess-review-desktop")
+            .call()
+            .and_then(|mut resp| resp.body_mut().read_to_string())
+            .map_err(|e| format!("falha de rede ao consultar as Releases: {e}"))?;
+        let manifest = updater::parse_manifest(&body).map_err(|e| e.to_string())?;
+        Ok(
+            updater::is_newer_version(&current, &manifest.version).then_some(RemoteUpdateDto {
+                version: manifest.version,
+                notes: manifest.notes,
+            }),
+        )
+    })
+    .await
+    .map_err(|e| format!("erro interno ao verificar atualizações: {e}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn open_releases_page(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(updater::releases_url(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn is_analysis_running(state: State<'_, AppState>) -> bool {
+    state.analyses.is_running()
+}
+
+/// Cancela todas as análises, espera terminarem e recusa novas até
+/// `allow_analyses`, para o instalador encontrar o Stockfish fechado.
+#[tauri::command(rename_all = "snake_case")]
+async fn stop_analyses(state: State<'_, AppState>) -> Result<(), String> {
+    let analyses = state.analyses.clone();
+    tauri::async_runtime::spawn_blocking(move || analyses.stop_all(STOP_ANALYSES_TIMEOUT))
+        .await
+        .map_err(|e| format!("erro interno ao parar as análises: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// Volta a aceitar análises quando a instalação não encerrou o app.
+#[tauri::command(rename_all = "snake_case")]
+fn allow_analyses(state: State<'_, AppState>) {
+    state.analyses.allow_new();
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -308,7 +390,7 @@ pub fn run() {
             app.manage(AppState {
                 db_path: db.path,
                 book: OpeningBook::embedded(),
-                cancellations: Mutex::new(HashMap::new()),
+                analyses: AnalysisRegistry::default(),
             });
             Ok(())
         })
@@ -322,7 +404,13 @@ pub fn run() {
             cancel_analysis,
             get_settings,
             save_settings,
-            probe_engine
+            probe_engine,
+            get_app_info,
+            check_remote_release,
+            open_releases_page,
+            is_analysis_running,
+            stop_analyses,
+            allow_analyses
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o aplicativo Tauri");
