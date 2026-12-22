@@ -2,6 +2,7 @@ use chess_review_core::updater::{
     can_self_update, is_newer_version, manifest_url, parse_manifest, releases_url, PackageKind,
     UpdaterError,
 };
+use std::path::Path;
 
 #[test]
 fn so_considera_nova_uma_versao_estavel_maior() {
@@ -130,4 +131,80 @@ fn urls_apontam_para_as_releases_do_repositorio() {
         manifest_url(),
         "https://github.com/matheusgsousa/chess-review/releases/latest/download/latest.json"
     );
+}
+
+fn read_repo_file(path: &str) -> String {
+    let full = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+fn read_repo_json(path: &str) -> serde_json::Value {
+    serde_json::from_str(&read_repo_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// Texto entre `prefix` e `suffix` na primeira linha que começa com `prefix`.
+fn field(path: &str, prefix: &str, suffix: &str) -> String {
+    read_repo_file(path)
+        .lines()
+        .find_map(|line| line.strip_prefix(prefix)?.strip_suffix(suffix))
+        .unwrap_or_else(|| panic!("{path}: campo {prefix} não encontrado"))
+        .to_string()
+}
+
+#[test]
+fn os_cinco_manifestos_tem_a_mesma_versao() {
+    let expected = env!("CARGO_PKG_VERSION");
+    for (path, version) in [
+        (
+            "src-tauri/Cargo.toml",
+            field("src-tauri/Cargo.toml", "version = \"", "\""),
+        ),
+        (
+            "src-tauri/tauri.conf.json",
+            read_repo_json("src-tauri/tauri.conf.json")["version"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        ),
+        (
+            "ui/package.json",
+            read_repo_json("ui/package.json")["version"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        ),
+        (
+            "packaging/arch/PKGBUILD",
+            field("packaging/arch/PKGBUILD", "pkgver=${PKGVER:-", "}"),
+        ),
+    ] {
+        assert_eq!(version, expected, "{path}");
+    }
+}
+
+#[test]
+fn o_app_consulta_o_mesmo_endereco_que_o_nucleo() {
+    let conf = read_repo_json("src-tauri/tauri.conf.json");
+
+    assert_eq!(
+        conf["plugins"]["updater"]["endpoints"],
+        serde_json::json!([manifest_url()])
+    );
+    assert_eq!(
+        field("packaging/arch/PKGBUILD", "url=\"", "\""),
+        chess_review_core::updater::REPO_URL
+    );
+}
+
+#[test]
+fn o_build_gera_e_confere_pacotes_assinados() {
+    let conf = read_repo_json("src-tauri/tauri.conf.json");
+
+    assert_eq!(conf["bundle"]["createUpdaterArtifacts"], true);
+    assert!(!conf["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 }

@@ -29,9 +29,9 @@ Verificar: `cargo test --workspace`.
 
 ## Fatia 2 — Versão e configuração
 
-1. [ ] **Red:** teste que lê os cinco manifestos e o `tauri.conf.json` e exige a mesma versão e o endpoint igual a `manifest_url()`.
-2. [ ] **Green:** subir as cinco versões para `0.2.0` e adicionar `createUpdaterArtifacts`, `pubkey` e `endpoints`.
-3. [ ] Conferir que o `Cargo.lock` da raiz acompanhou a versão do core.
+1. [x] **Red:** teste que lê os cinco manifestos e o `tauri.conf.json` e exige a mesma versão e o endpoint igual a `manifest_url()`.
+2. [x] **Green:** subir as cinco versões para `0.2.0` e adicionar `createUpdaterArtifacts`, `pubkey` e `endpoints`.
+3. [x] Conferir que o `Cargo.lock` da raiz acompanhou a versão do core.
 
 Verificar: `cargo test --workspace`.
 
