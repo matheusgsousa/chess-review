@@ -1,7 +1,7 @@
 # Redesign: visão geral das porções P8 a P10
 
 - **Data:** 2026-12-23
-- **Status:** Em implementação (P8 implementada; P9 em implementação; P10 sem spec)
+- **Status:** Em implementação (P8 e P9 implementadas; P10 sem spec)
 - **Spec pai:** [2026-12-21-chess-review-design.md](2026-12-21-chess-review-design.md)
 - **Porções detalhadas:** [P8: Revisão](2026-12-23-p8-redesign-revisao.md), [P9: Partidas](2026-12-23-p9-redesign-partidas.md)
 

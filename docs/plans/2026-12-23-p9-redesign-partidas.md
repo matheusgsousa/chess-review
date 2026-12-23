@@ -1,7 +1,7 @@
 # Plano: P9 — Partidas com filtros, sincronização por período e análise em lote
 
 - **Spec:** [2026-12-23-p9-redesign-partidas.md](../specs/2026-12-23-p9-redesign-partidas.md)
-- **Status:** Em andamento (Parte A implementada; Parte B pendente)
+- **Status:** Concluído
 
 **Entrega:** dois PRs, uma versão (spec, seção 2.8).
 
@@ -39,19 +39,19 @@
 
 ## Parte B
 
-10. [ ] **Rede de segurança:** testes do evento atrasado e da remoção do listener no `lib/analysis.tsx` atual, antes de mudá-lo. Ver cada um falhar com a proteção retirada. Teste: `lib/analysis.test.tsx`.
-11. [ ] **Fila no core:** `AnalysisQueue` com ordem, sem duplicar, um motor por vez, eventos, cancelar uma e todas. Teste: `tests/analyses.rs`.
+10. [x] **Rede de segurança:** testes do evento atrasado e da remoção do listener no `lib/analysis.tsx` atual, antes de mudá-lo. Ver cada um falhar com a proteção retirada. Teste: `lib/analysis.test.tsx`.
+11. [x] **Fila no core:** `AnalysisQueue` com ordem, sem duplicar, um motor por vez, eventos, cancelar uma e todas. Teste: `tests/analyses.rs`.
 12. [x] **Prioridade e falhas:** individual à frente do lote, falha isolada, motor ausente e três falhas seguidas. Teste: `tests/analyses.rs`.
 13. [x] **Parar, retomar e ritmo:** `stop_all` que pausa, `allow_new` que retoma, tempo esgotado e `analysis_pace`. Os quatro casos atuais de `tests/analyses.rs` continuam cobertos.
 14. [x] **Comandos e provider:** comandos e evento da seção 5.5, `lib/analysis.tsx` sobre a fila, `"queued"` na Revisão, novo texto do aviso de atualização. `AnalysisRegistry`, `analyse_game` (comando) e `ANALYSIS_CANCELLED` saem. Testes: `lib/analysis.test.tsx`, `App.test.tsx`, `ReviewScreen.test.tsx`, `UpdateBanner.test.tsx`.
 15. [x] **Lote na tela:** botão com a contagem, confirmação com estimativa, `BatchBar`, status por linha, cancelar uma e todas, motivo da parada. Testes: `lib/games.test.ts`, `GameListScreen.test.tsx`.
-16. [ ] **`0.4.0`:** os cinco manifestos e os três lockfiles, só nas linhas de versão.
+16. [x] **`0.4.0`:** os cinco manifestos e os três lockfiles, só nas linhas de versão.
 
 ## Verificação final
 
-- [ ] Suítes, build e CI verdes, inclusive o `src-tauri` em Windows e Linux.
-- [ ] Critérios de aceite conferidos um a um, com a lista do que depende do app aberto.
-- [ ] Lote com Stockfish real: um processo só, cancelamento e retomada.
-- [ ] Docs Agent: README, AGENTS.md (link para `docs/banco-de-dados.md`), CHANGELOG, decisões (resumo gravado, fila no core), status da spec e do plano.
-- [ ] Ops Agent e Reviewer no head final; merge; tag `v0.4.0` e conferência da Release.
+- [x] Suítes, build e CI verdes, inclusive o `src-tauri` em Windows e Linux.
+- [x] Critérios de aceite conferidos um a um, com a lista do que depende do app aberto.
+- [x] Lote com Stockfish real: um processo só, cancelamento e retomada.
+- [x] Docs Agent: README, AGENTS.md (link para `docs/banco-de-dados.md`), CHANGELOG, decisões (resumo gravado, fila no core), status da spec e do plano.
+- [x] Ops Agent e Reviewer no head final; merge; tag `v0.4.0` e conferência da Release.
 - [ ] **Usuário, no Windows:** copiar o banco, atualizar da `0.3.0` pelo botão, conferir a lista, sincronizar, rodar um lote e pedir uma análise individual no meio.
