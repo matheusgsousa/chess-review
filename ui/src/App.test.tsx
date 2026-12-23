@@ -103,7 +103,16 @@ describe("App", () => {
       vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue({
+        revision: 0,
+        running: null,
+        queued: [],
+        batch: null,
+        ms_per_position: null,
+        stopped: null,
+      });
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
     });
 
@@ -154,26 +163,32 @@ describe("App", () => {
     const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
     const goTo = (name: string) => userEvent.click(within(nav()).getByRole("button", { name }));
     const find = (name: string) => screen.findByRole("button", { name });
+    let emitQueue: (event: tauriApi.AnalysisQueueEvent) => void;
     let emit: (progress: tauriApi.AnalysisProgress) => void;
-    let finish: () => void;
-    let fail: (reason: string) => void;
+    const emptySnapshot: tauriApi.QueueSnapshot = {
+      revision: 0,
+      running: null,
+      queued: [],
+      batch: null,
+      ms_per_position: null,
+      stopped: null,
+    };
 
     beforeEach(() => {
       vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+      vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
+      vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+        emitQueue = handler;
+        return () => {};
+      });
       vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
         emit = handler;
         return () => {};
       });
-      vi.mocked(tauriApi.analyseGame).mockImplementation(
-        (id) =>
-          new Promise((resolve, reject) => {
-            finish = () => resolve(analysedReviewOf(id));
-            fail = reject;
-          }),
-      );
     });
 
     async function startAnalysis() {
@@ -186,12 +201,18 @@ describe("App", () => {
     it("continua ao sair da Revisão e voltar, sem começar outra", async () => {
       await startAnalysis();
       await goTo("Partidas");
-      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 7, done: 0, total: 2 } },
+          ended: null,
+        });
+        emit({ game_id: 7, done: 1, total: 2 });
+      });
       await goTo("Revisão");
 
       expect(await screen.findByText(/1 \/ 2/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
-      expect(tauriApi.analyseGame).toHaveBeenCalledOnce();
+      expect(tauriApi.enqueueAnalyses).toHaveBeenCalledOnce();
 
       await userEvent.click(await find("Cancelar análise"));
       expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(7);
@@ -203,7 +224,13 @@ describe("App", () => {
       await userEvent.click(await screen.findByRole("button", { name: /Oponente8/ }));
 
       expect(await find("Analisar partida")).toBeInTheDocument();
-      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 7, done: 0, total: 2 } },
+          ended: null,
+        });
+        emit({ game_id: 7, done: 1, total: 2 });
+      });
       expect(screen.queryByText(/1 \/ 2/)).not.toBeInTheDocument();
     });
 
@@ -211,7 +238,12 @@ describe("App", () => {
       await startAnalysis();
       await goTo("Configurações");
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
-      await act(async () => finish());
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "finished" } },
+        }),
+      );
       await goTo("Revisão");
 
       expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
@@ -222,7 +254,12 @@ describe("App", () => {
     it("concluída com a Revisão aberta, mostra o resultado", async () => {
       await startAnalysis();
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
-      await act(async () => finish());
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "finished" } },
+        }),
+      );
 
       expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
     });
@@ -230,7 +267,12 @@ describe("App", () => {
     it("mostra a falha ao voltar, e ela some ao analisar de novo", async () => {
       await startAnalysis();
       await goTo("Partidas");
-      await act(async () => fail("motor encerrou"));
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "failed", message: "motor encerrou" } },
+        }),
+      );
       await goTo("Revisão");
 
       expect(await screen.findByRole("alert")).toHaveTextContent("motor encerrou");
@@ -238,7 +280,7 @@ describe("App", () => {
 
       expect(await find("Cancelar análise")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(tauriApi.analyseGame).toHaveBeenCalledTimes(2);
+      expect(tauriApi.enqueueAnalyses).toHaveBeenCalledTimes(2);
     });
 
     it("se o cancelamento falhar, avisa e a análise continua", async () => {
@@ -256,7 +298,9 @@ describe("App", () => {
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
       vi.mocked(tauriApi.syncGames).mockResolvedValue({
         new_games: 0,
         total_games: 2,
@@ -305,7 +349,9 @@ describe("App", () => {
       ]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
       vi.mocked(tauriApi.syncGames).mockResolvedValue({
         new_games: 0,
         total_games: 2,

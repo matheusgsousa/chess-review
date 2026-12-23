@@ -153,6 +153,47 @@ export interface AnalysisProgress {
   total: number;
 }
 
+export interface Running {
+  game_id: number;
+  done: number;
+  total: number;
+}
+
+export interface Failure {
+  game_id: number;
+  message: string;
+}
+
+export interface Batch {
+  total: number;
+  done: number;
+  failed: Failure[];
+}
+
+export interface QueueSnapshot {
+  revision: number;
+  running: Running | null;
+  queued: number[];
+  batch: Batch | null;
+  ms_per_position: number | null;
+  stopped: string | null;
+}
+
+export type Outcome =
+  | { kind: "finished" }
+  | { kind: "cancelled" }
+  | { kind: "failed"; message: string };
+
+export interface Ended {
+  game_id: number;
+  outcome: Outcome;
+}
+
+export interface AnalysisQueueEvent {
+  snapshot: QueueSnapshot;
+  ended: Ended | null;
+}
+
 export function syncGames(range: SyncRange = "recent"): Promise<SyncReport> {
   return invoke<SyncReport>("sync_games", { range });
 }
@@ -185,15 +226,20 @@ export function getReview(gameId: number): Promise<ReviewPayload> {
   return invoke<ReviewPayload>("get_review", { game_id: gameId });
 }
 
-export function analyseGame(gameId: number): Promise<ReviewPayload> {
-  return invoke<ReviewPayload>("analyse_game", { game_id: gameId });
+export function enqueueAnalyses(gameIds: number[], urgent: boolean): Promise<void> {
+  return invoke<void>("enqueue_analyses", { game_ids: gameIds, urgent });
 }
-
-/** Motivo com que `analyseGame` falha quando a análise é cancelada (`ServiceError::Cancelled`). */
-export const ANALYSIS_CANCELLED = "análise cancelada";
 
 export function cancelAnalysis(gameId: number): Promise<void> {
   return invoke<void>("cancel_analysis", { game_id: gameId });
+}
+
+export function cancelAllAnalyses(): Promise<void> {
+  return invoke<void>("cancel_all_analyses");
+}
+
+export function getAnalysisQueue(): Promise<QueueSnapshot> {
+  return invoke<QueueSnapshot>("get_analysis_queue");
 }
 
 export function getSettings(): Promise<Settings> {
@@ -231,6 +277,14 @@ export function onAnalysisProgress(
   handler: (progress: AnalysisProgress) => void,
 ): Promise<UnlistenFn> {
   return listen<AnalysisProgress>("analysis-progress", (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onAnalysisQueue(
+  handler: (event: AnalysisQueueEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<AnalysisQueueEvent>("analysis-queue", (event) => {
     handler(event.payload);
   });
 }

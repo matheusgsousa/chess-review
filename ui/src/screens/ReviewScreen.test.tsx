@@ -93,6 +93,15 @@ const unanalysedPayload: tauriApi.ReviewPayload = {
   plies: analysedPayload.plies.map((p) => ({ ...p, review: null, eval_after: null, best_san: null })),
 };
 
+const emptySnapshot: tauriApi.QueueSnapshot = {
+  revision: 0,
+  running: null,
+  queued: [],
+  batch: null,
+  ms_per_position: null,
+  stopped: null,
+};
+
 async function openReview(payload: tauriApi.ReviewPayload) {
   vi.mocked(tauriApi.getReview).mockResolvedValue(payload);
   render(<ReviewScreen gameId={1} onBack={() => {}} />, { wrapper: AnalysisProvider });
@@ -110,7 +119,9 @@ const evalBar = () => screen.getByRole("img", { name: /^Avaliação/ });
 describe("Revisão: tabuleiro e jogadores", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
     vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+    vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
   });
 
   it("abre na posição inicial, com as peças desenhadas", async () => {
@@ -239,7 +250,9 @@ const move = (name: string) => screen.getByRole("button", { name });
 describe("Revisão: painel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
     vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+    vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
   });
 
   it("o cabeçalho traz abertura, ritmo, data e resultado", async () => {
@@ -412,23 +425,21 @@ describe("Revisão: painel", () => {
 });
 
 describe("Revisão: análise", () => {
+  let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void;
   let emitProgress: (p: tauriApi.AnalysisProgress) => void;
-  let finish: () => void;
-  let fail: (reason: string) => void;
 
   beforeEach(async () => {
     vi.resetAllMocks();
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
     vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
       emitProgress = handler;
       return () => {};
     });
-    vi.mocked(tauriApi.analyseGame).mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          finish = () => resolve(analysedPayload);
-          fail = reject;
-        }),
-    );
+    vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
+    vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
     vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
     await openReview(unanalysedPayload);
   });
@@ -443,15 +454,33 @@ describe("Revisão: análise", () => {
     expect(move("Qh5")).toBeInTheDocument();
   });
 
+  it("mostra 'Na fila...' enquanto aguarda vez e permite cancelar", async () => {
+    await analyse();
+    expect(tauriApi.enqueueAnalyses).toHaveBeenCalledWith([1], true);
+    expect(screen.getByRole("status")).toHaveTextContent("Na fila...");
+    expect(move("Cancelar análise")).toBeInTheDocument();
+  });
+
   it("mostra o progresso e permite cancelar", async () => {
     await analyse();
-    act(() => emitProgress({ game_id: 1, done: 2, total: 4 }));
+    act(() => {
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 1, done: 0, total: 4 } },
+        ended: null,
+      });
+      emitProgress({ game_id: 1, done: 2, total: 4 });
+    });
     expect(screen.getByRole("status")).toHaveTextContent("2 / 4");
     expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
 
     await userEvent.click(move("Cancelar análise"));
     expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(1);
-    act(() => fail("análise cancelada"));
+    act(() =>
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 2 },
+        ended: { game_id: 1, outcome: { kind: "cancelled" } },
+      }),
+    );
 
     expect(
       await screen.findByText("Análise cancelada. O que já foi analisado está salvo."),
@@ -466,7 +495,12 @@ describe("Revisão: análise", () => {
     vi.mocked(tauriApi.getReview).mockImplementation(
       () => new Promise((resolve) => (deliver = resolve)),
     );
-    await act(async () => finish());
+    await act(async () =>
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1 },
+        ended: { game_id: 1, outcome: { kind: "finished" } },
+      }),
+    );
 
     expect(screen.getByRole("status")).toHaveTextContent("Carregando o resultado...");
     expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
@@ -479,7 +513,12 @@ describe("Revisão: análise", () => {
   it("se o resultado não chegar, mostra o erro e deixa tentar de novo", async () => {
     await analyse();
     vi.mocked(tauriApi.getReview).mockRejectedValue("banco ocupado");
-    await act(async () => finish());
+    await act(async () =>
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1 },
+        ended: { game_id: 1, outcome: { kind: "finished" } },
+      }),
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
     expect(move("Analisar partida")).toBeInTheDocument();
@@ -489,7 +528,12 @@ describe("Revisão: análise", () => {
     await userEvent.keyboard("{ArrowRight}{ArrowRight}f");
     await analyse();
     vi.mocked(tauriApi.getReview).mockResolvedValue(analysedPayload);
-    await act(async () => finish());
+    await act(async () =>
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1 },
+        ended: { game_id: 1, outcome: { kind: "finished" } },
+      }),
+    );
 
     expect(await screen.findByTestId("eval-point-0")).toBeInTheDocument();
     expect(card()).toHaveTextContent("e5 é o melhor");

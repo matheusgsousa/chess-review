@@ -121,8 +121,8 @@ export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
         return (
           <>
             <span>
-              Há uma análise em andamento. Atualizar agora vai interrompê-la; o que já foi
-              analisado será salvo.
+              Há análises em andamento. Atualizar agora vai interrompê-las; o que já foi analisado
+              será salvo, e o resto continua pendente.
             </span>
             <div className="form-actions">
               <button

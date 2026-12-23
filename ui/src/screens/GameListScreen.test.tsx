@@ -84,7 +84,16 @@ describe("GameListScreen", () => {
     vi.resetAllMocks();
     vi.mocked(tauriApi.getSettings).mockResolvedValue(settingsFor("JogadorA"));
     vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+    vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
     vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+    vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue({
+      revision: 0,
+      running: null,
+      queued: [],
+      batch: null,
+      ms_per_position: null,
+      stopped: null,
+    });
   });
 
   it("sincroniza ao abrir e exibe partidas locais mesmo quando a rede falha", async () => {
@@ -286,28 +295,14 @@ describe("GameListScreen", () => {
           : { status: "none" },
     }));
 
+    let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void = () => {};
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
     vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 105));
     vi.mocked(tauriApi.listGames).mockResolvedValue(many);
-    vi.mocked(tauriApi.analyseGame).mockResolvedValue({
-      game_id: 2,
-      white: "Oponente2",
-      black: "JogadorA",
-      white_elo: 1500,
-      black_elo: 1490,
-      user_color: "Black",
-      result: "1-0",
-      date: "2026.12.20",
-      link: null,
-      time_control: "600",
-      opening: null,
-      analysed: true,
-      accuracy_white: 88,
-      accuracy_black: 82,
-      initial_eval: null,
-      initial_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-      plies: [],
-      pgn: "",
-    });
+    vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
 
     renderScreen();
     expect(await screen.findByText("105 partidas · 1 analisadas · mostrando 105")).toBeInTheDocument();
@@ -324,7 +319,33 @@ describe("GameListScreen", () => {
 
     const callsBefore = vi.mocked(tauriApi.listGames).mock.calls.length;
     await user.click(screen.getAllByRole("button", { name: "Analisar" })[0]);
-    await waitFor(() => expect(tauriApi.analyseGame).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(tauriApi.enqueueAnalyses).toHaveBeenCalledWith([2], true));
+    await act(async () => {
+      emitQueue({
+        snapshot: {
+          revision: 1,
+          running: { game_id: 2, done: 1, total: 2 },
+          queued: [],
+          batch: null,
+          ms_per_position: null,
+          stopped: null,
+        },
+        ended: null,
+      });
+    });
+    await act(async () => {
+      emitQueue({
+        snapshot: {
+          revision: 2,
+          running: null,
+          queued: [],
+          batch: null,
+          ms_per_position: null,
+          stopped: null,
+        },
+        ended: { game_id: 2, outcome: { kind: "finished" } },
+      });
+    });
     await waitFor(() => expect(tauriApi.listGames).toHaveBeenCalledTimes(callsBefore + 1));
   });
 });

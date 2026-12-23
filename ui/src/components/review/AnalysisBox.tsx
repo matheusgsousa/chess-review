@@ -27,6 +27,20 @@ export function AnalysisBox({
     start();
   }
 
+  if (run?.status === "queued") {
+    return (
+      <div className="analysis-box">
+        <div className="analysis-box__row">
+          <span role="status">Na fila...</span>
+          <button type="button" className="btn btn--small" onClick={() => void handleCancel()}>
+            Cancelar análise
+          </button>
+        </div>
+        {cancelError && <p role="alert">{cancelError}</p>}
+      </div>
+    );
+  }
+
   if (run?.status === "running") {
     const { progress } = run;
     return (
