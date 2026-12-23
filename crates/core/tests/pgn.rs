@@ -132,3 +132,32 @@ fn invalid_fen_and_variants_are_reported_and_read_games_isolates_failures() {
     ));
     assert!(raw[4].game.is_ok());
 }
+
+#[test]
+fn strips_utf8_bom_and_preserves_multiline_brace_and_semicolon_comments() {
+    let pgn = "\u{feff}[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n\n\
+               1. e4 { comentario\n[%clk 0:01:00]\nfim } e5 ; bom lance\n2. Nf3 Nc6 1-0\n";
+    let games = parse_pgn(pgn).unwrap();
+    assert_eq!(games.len(), 1);
+    let sans: Vec<&str> = games[0].moves.iter().map(|m| m.san.as_str()).collect();
+    assert_eq!(sans, vec!["e4", "e5", "Nf3", "Nc6"]);
+}
+
+#[test]
+fn parses_digit_castling_and_en_passant_in_fen() {
+    let castling = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n\n\
+                    1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. 0-0 1-0\n";
+    let g = &parse_pgn(castling).unwrap()[0];
+    assert_eq!(g.moves.last().unwrap().uci, "e1g1");
+
+    let valid_ep = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n\
+                    [FEN \"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1\"]\n\n1... e5 1-0\n";
+    assert!(parse_pgn(valid_ep).is_ok());
+
+    let invalid_ep = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n\
+                      [FEN \"rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq e3 0 1\"]\n\n1... e5 1-0\n";
+    assert!(matches!(
+        parse_pgn(invalid_ep),
+        Err(PgnError::InvalidFen { game: 1 })
+    ));
+}

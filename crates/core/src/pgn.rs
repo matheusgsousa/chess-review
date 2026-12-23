@@ -140,11 +140,13 @@ fn parse_single_game(
 type Block = (String, Vec<(String, String)>, String);
 
 fn split_blocks(text: &str) -> Vec<Block> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut games: Vec<Block> = Vec::new();
     let mut in_headers = false;
+    let mut in_brace_comment = false;
     for line in text.lines() {
         let t = line.trim();
-        let is_tag = t.starts_with('[') && t.ends_with(']');
+        let is_tag = !in_brace_comment && t.starts_with('[') && t.ends_with(']');
         if is_tag {
             if !in_headers {
                 games.push((String::new(), Vec::new(), String::new()));
@@ -158,10 +160,22 @@ fn split_blocks(text: &str) -> Vec<Block> {
             }
         } else {
             in_headers = false;
+            for ch in line.chars() {
+                if in_brace_comment {
+                    if ch == '}' {
+                        in_brace_comment = false;
+                    }
+                } else if ch == ';' {
+                    break;
+                } else if ch == '{' {
+                    in_brace_comment = true;
+                }
+            }
             if t.is_empty() {
                 if let Some(cur) = games.last_mut() {
                     cur.0.push_str(line);
                     cur.0.push('\n');
+                    cur.2.push('\n');
                 }
                 continue;
             }
@@ -169,10 +183,10 @@ fn split_blocks(text: &str) -> Vec<Block> {
                 Some(g) => {
                     g.0.push_str(line);
                     g.0.push('\n');
-                    g.2.push_str(t);
-                    g.2.push(' ');
+                    g.2.push_str(line);
+                    g.2.push('\n');
                 }
-                None => games.push((format!("{line}\n"), Vec::new(), format!("{t} "))),
+                None => games.push((format!("{line}\n"), Vec::new(), format!("{line}\n"))),
             }
         }
     }
@@ -230,7 +244,17 @@ fn parse_moves(mut pos: Chess, movetext: &str, game: usize) -> Result<Vec<Ply>, 
             number,
             game,
         };
-        let san = San::from_ascii(san_text.as_bytes()).map_err(|_| illegal())?;
+        let normalized;
+        let san_bytes = if let Some(rest) = san_text.strip_prefix("0-0-0") {
+            normalized = format!("O-O-O{rest}");
+            normalized.as_bytes()
+        } else if let Some(rest) = san_text.strip_prefix("0-0") {
+            normalized = format!("O-O{rest}");
+            normalized.as_bytes()
+        } else {
+            san_text.as_bytes()
+        };
+        let san = San::from_ascii(san_bytes).map_err(|_| illegal())?;
         let mv = san.to_move(pos).map_err(|_| illegal())?;
         let fen_before = fen_of(pos);
         let color = if pos.turn() == SColor::White {
