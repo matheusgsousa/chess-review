@@ -52,23 +52,35 @@ export interface PlyData {
   best_san: string | null;
 }
 
+export type UserResult = "win" | "loss" | "draw";
+
+export type AnalysisStatus =
+  | { status: "none" }
+  | { status: "partial"; done: number; total: number }
+  | { status: "complete"; accuracy_white: number; accuracy_black: number }
+  | { status: "unsupported" };
+
 export interface GameRow {
   id: number;
-  key: string;
   white: string;
   black: string;
   white_elo: number | null;
   black_elo: number | null;
   result: string;
   date: string | null;
-  link: string | null;
   time_control: string | null;
-  analysed: boolean;
+  user_color: Color | null;
+  user_result: UserResult | null;
+  opening: Opening | null;
+  ply_count: number | null;
+  analysis: AnalysisStatus;
 }
 
 export interface ImportReport {
   new_games: number;
   total_games: number;
+  skipped_variants: number;
+  skipped_unreadable: number;
 }
 
 export interface ReviewPayload {

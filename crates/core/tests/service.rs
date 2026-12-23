@@ -2,7 +2,9 @@ use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{ChessComSource, RemoteGame, SyncError};
 use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
 use chess_review_core::pgn::Color;
-use chess_review_core::service::{AppService, PositionEval, ReviewPayload, ServiceError, Settings};
+use chess_review_core::service::{
+    AnalysisStatus, AppService, PositionEval, ReviewPayload, ServiceError, Settings, UserResult,
+};
 use chess_review_core::store::Store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -629,4 +631,83 @@ fn partida_analisada_antes_da_p8_abre_completa_sem_motor() {
         .unwrap();
     assert_eq!(engine.calls, 0);
     assert_eq!(again, review);
+}
+
+#[test]
+fn list_games_computes_summaries_analysis_status_and_user_result() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+
+    svc.save_settings(&Settings {
+        chesscom_user: "jogadora".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+
+    // 1) Partida vencida pelas brancas (JogadorA), com 2 lances (3 posições)
+    svc.import_pgn("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n[Link \"https://example.com/1\"]\n\n1. e4 e5 1-0\n")
+        .unwrap();
+    // 2) Partida empatada, JogadorA de pretas
+    svc.import_pgn("[White \"JogadorB\"]\n[Black \"JogadorA\"]\n[Result \"1/2-1/2\"]\n[Link \"https://example.com/2\"]\n\n1. d4 d5 1/2-1/2\n")
+        .unwrap();
+    // 3) Partida sem o usuário, resultado "*"
+    svc.import_pgn("[White \"Outro1\"]\n[Black \"Outro2\"]\n[Result \"*\"]\n[Link \"https://example.com/3\"]\n\n1. c4 *\n")
+        .unwrap();
+
+    let rows = svc.list_games().unwrap();
+    assert_eq!(rows.len(), 3);
+
+    let r3 = rows.iter().find(|r| r.white == "Outro1").unwrap();
+    assert_eq!(r3.user_color, None);
+    assert_eq!(r3.user_result, None);
+    assert_eq!(r3.ply_count, Some(1));
+    assert_eq!(r3.analysis, AnalysisStatus::None);
+
+    let r2 = rows.iter().find(|r| r.white == "JogadorB").unwrap();
+    assert_eq!(r2.user_color, Some(Color::Black));
+    assert_eq!(r2.user_result, Some(UserResult::Draw));
+    assert_eq!(r2.ply_count, Some(2));
+    assert_eq!(r2.analysis, AnalysisStatus::None);
+
+    let r1 = rows.iter().find(|r| r.white == "JogadorA").unwrap();
+    assert_eq!(r1.user_color, Some(Color::White));
+    assert_eq!(r1.user_result, Some(UserResult::Win));
+    assert_eq!(r1.ply_count, Some(2));
+    assert_eq!(r1.analysis, AnalysisStatus::None);
+
+    // Análise parcial em r1 (2 de 3 posições)
+    let mut engine = FakeEngine {
+        calls: 0,
+        fail_on_call: Some(3),
+        cancel_after_call: None,
+    };
+    let _ = svc.analyse_game(
+        r1.id,
+        &mut engine,
+        Arc::new(AtomicBool::new(false)),
+        |_, _| {},
+    );
+    let rows_partial = svc.list_games().unwrap();
+    let r1_p = rows_partial.iter().find(|r| r.id == r1.id).unwrap();
+    assert_eq!(r1_p.analysis, AnalysisStatus::Partial { done: 2, total: 3 });
+
+    // Completa análise em r1
+    let mut engine2 = FakeEngine::ok();
+    svc.analyse_game(
+        r1.id,
+        &mut engine2,
+        Arc::new(AtomicBool::new(false)),
+        |_, _| {},
+    )
+    .unwrap();
+    let rows_done = svc.list_games().unwrap();
+    let r1_d = rows_done.iter().find(|r| r.id == r1.id).unwrap();
+    assert!(matches!(
+        r1_d.analysis,
+        AnalysisStatus::Complete {
+            accuracy_white,
+            accuracy_black
+        } if accuracy_white > 0.0 && accuracy_black > 0.0
+    ));
 }

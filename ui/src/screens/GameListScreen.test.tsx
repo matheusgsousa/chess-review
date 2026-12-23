@@ -9,31 +9,39 @@ vi.mock("../api/tauri");
 const sampleGames: tauriApi.GameRow[] = [
   {
     id: 1,
-    key: "https://chess.com/game/1",
     white: "JogadorA",
     black: "Oponente1",
     white_elo: 1520,
     black_elo: 1510,
     result: "1-0",
     date: "2026.12.20",
-    link: "https://chess.com/game/1",
     time_control: "600",
-    analysed: true,
+    user_color: "White",
+    user_result: "win",
+    opening: { eco: "C50", name: "Italian Game" },
+    ply_count: 56,
+    analysis: { status: "complete", accuracy_white: 91.2, accuracy_black: 84.5 },
   },
   {
     id: 2,
-    key: "https://chess.com/game/2",
     white: "Oponente2",
     black: "JogadorA",
     white_elo: 1490,
     black_elo: 1505,
     result: "0-1",
     date: "2026.12.18",
-    link: "https://chess.com/game/2",
     time_control: "180+2",
-    analysed: false,
+    user_color: "Black",
+    user_result: "win",
+    opening: null,
+    ply_count: 40,
+    analysis: { status: "none" },
   },
 ];
+
+function importReport(new_games: number, total_games: number): tauriApi.ImportReport {
+  return { new_games, total_games, skipped_variants: 0, skipped_unreadable: 0 };
+}
 
 function settingsFor(chesscom_user: string): tauriApi.Settings {
   return { stockfish_path: "", depth: 18, threads: 2, hash_mb: 128, chesscom_user };
@@ -69,12 +77,12 @@ describe("GameListScreen", () => {
   it("sincroniza manualmente ao clicar em Sincronizar e importa PGN válido ou mostra erro", async () => {
     const user = userEvent.setup();
     vi.mocked(tauriApi.syncGames)
-      .mockResolvedValueOnce({ new_games: 0, total_games: 2 })
-      .mockResolvedValueOnce({ new_games: 1, total_games: 3 });
+      .mockResolvedValueOnce(importReport(0, 2))
+      .mockResolvedValueOnce(importReport(1, 3));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
     vi.mocked(tauriApi.importPgn)
       .mockRejectedValueOnce(new Error("nenhuma partida encontrada no PGN"))
-      .mockResolvedValueOnce({ new_games: 1, total_games: 1 });
+      .mockResolvedValueOnce(importReport(1, 1));
 
     render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
 
@@ -106,10 +114,10 @@ describe("GameListScreen", () => {
 
   it("importa arquivo .pgn via diálogo nativo", async () => {
     const user = userEvent.setup();
-    vi.mocked(tauriApi.syncGames).mockResolvedValueOnce({ new_games: 0, total_games: 2 });
+    vi.mocked(tauriApi.syncGames).mockResolvedValueOnce(importReport(0, 2));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
     vi.mocked(tauriApi.pickPgnFile).mockResolvedValueOnce("/tmp/minhas-partidas.pgn");
-    vi.mocked(tauriApi.importPgnFile).mockResolvedValueOnce({ new_games: 3, total_games: 3 });
+    vi.mocked(tauriApi.importPgnFile).mockResolvedValueOnce(importReport(3, 3));
 
     render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
 
@@ -148,7 +156,7 @@ describe("GameListScreen", () => {
   });
 
   it("com usuário informado, não mostra o convite", async () => {
-    vi.mocked(tauriApi.syncGames).mockResolvedValue({ new_games: 0, total_games: 2 });
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(importReport(0, 2));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
 
     render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);

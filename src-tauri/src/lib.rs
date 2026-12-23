@@ -3,11 +3,12 @@ use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::HttpSource;
 use chess_review_core::data_dir::prepare_db;
 use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
-use chess_review_core::service::{AppService, ReviewPayload, Settings};
-use chess_review_core::store::{GameRow, ImportReport, Store};
+use chess_review_core::service::{AppService, GameRow, ReviewPayload, Settings};
+use chess_review_core::store::{ImportReport, Store};
 use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::path::BaseDirectory;
 use tauri::utils::config::BundleType;
@@ -20,7 +21,7 @@ const STOP_ANALYSES_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct AppState {
     db_path: PathBuf,
-    book: OpeningBook,
+    book: Arc<OpeningBook>,
     analyses: AnalysisRegistry,
 }
 
@@ -129,26 +130,44 @@ async fn sync_games(state: State<'_, AppState>) -> Result<ImportReport, String> 
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn import_pgn(state: State<'_, AppState>, text: String) -> Result<ImportReport, String> {
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.import_pgn(&text).map_err(|e| e.to_string())
+async fn import_pgn(state: State<'_, AppState>, text: String) -> Result<ImportReport, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.import_pgn(&text).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao importar PGN: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn import_pgn_file(state: State<'_, AppState>, path: String) -> Result<ImportReport, String> {
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("não foi possível ler o arquivo PGN: {e}"))?;
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.import_pgn(&text).map_err(|e| e.to_string())
+async fn import_pgn_file(state: State<'_, AppState>, path: String) -> Result<ImportReport, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("não foi possível ler o arquivo PGN: {e}"))?;
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.import_pgn(&text).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao importar arquivo PGN: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_games(state: State<'_, AppState>) -> Result<Vec<GameRow>, String> {
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.list_games().map_err(|e| e.to_string())
+async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameRow>, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.list_games().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao listar partidas: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -389,7 +408,7 @@ pub fn run() {
             }
             app.manage(AppState {
                 db_path: db.path,
-                book: OpeningBook::embedded(),
+                book: Arc::new(OpeningBook::embedded()),
                 analyses: AnalysisRegistry::default(),
             });
             Ok(())

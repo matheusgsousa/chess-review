@@ -1,4 +1,6 @@
+use chess_review_core::book::OpeningBook;
 use chess_review_core::data_dir::{migrate_legacy_db, prepare_db, DB_FILE};
+use chess_review_core::service::AppService;
 use chess_review_core::store::{import_pgn, Store};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +22,9 @@ fn dir_with_games(root: &Path, name: &str) -> PathBuf {
 }
 
 fn count_games(db: &Path) -> usize {
-    Store::open(db).unwrap().list_games().unwrap().len()
+    let store = Store::open(db).unwrap();
+    let book = OpeningBook::empty();
+    AppService::new(&store, &book).list_games().unwrap().len()
 }
 
 #[test]
@@ -178,7 +182,8 @@ fn legacy_database_that_was_unreachable_is_merged_on_the_next_start() {
         let store = Store::open(&old.join(DB_FILE)).unwrap();
         import_pgn(&store, OTHER_PGN).unwrap(); // também existe no banco novo
         let id = |white: &str| {
-            let games = store.list_games().unwrap();
+            let book = OpeningBook::empty();
+            let games = AppService::new(&store, &book).list_games().unwrap();
             games.iter().find(|g| g.white == white).unwrap().id
         };
         store.save_analysis(id("a"), &[]).unwrap();
@@ -191,11 +196,12 @@ fn legacy_database_that_was_unreachable_is_merged_on_the_next_start() {
     assert_eq!(prepared.warning, None);
     {
         let store = Store::open(&prepared.path).unwrap();
-        let mut games: Vec<_> = store
+        let book = OpeningBook::empty();
+        let mut games: Vec<_> = AppService::new(&store, &book)
             .list_games()
             .unwrap()
             .into_iter()
-            .map(|g| (g.white, g.analysed))
+            .map(|g| (g.white, store.get_analysis(g.id).unwrap().is_some()))
             .collect();
         games.sort();
         assert_eq!(games, [("a".to_string(), true), ("c".to_string(), false)]);

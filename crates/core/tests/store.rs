@@ -1,4 +1,6 @@
+use chess_review_core::book::OpeningBook;
 use chess_review_core::engine::{Analysis, Score};
+use chess_review_core::service::{AnalysisStatus, AppService};
 use chess_review_core::store::{import_pgn, Store};
 
 const SAMPLE: &str = include_str!("fixtures/sample-game.pgn");
@@ -17,7 +19,9 @@ fn importing_the_same_pgn_twice_does_not_duplicate() {
     let store = Store::open_in_memory().unwrap();
     assert_eq!(import_pgn(&store, SAMPLE).unwrap().new_games, 1);
     assert_eq!(import_pgn(&store, SAMPLE).unwrap().new_games, 0);
-    let games = store.list_games().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    let games = svc.list_games().unwrap();
     assert_eq!(games.len(), 1);
     assert_eq!(
         (games[0].white.as_str(), games[0].black.as_str()),
@@ -40,14 +44,19 @@ fn invalid_pgn_is_rejected_without_touching_the_store() {
     let store = Store::open_in_memory().unwrap();
     let bad = "[White \"a\"]\n[Black \"b\"]\n\n1. e4 e5 2. Ke4 *\n";
     assert!(import_pgn(&store, bad).is_err());
-    assert!(store.list_games().unwrap().is_empty());
+    let book = OpeningBook::empty();
+    assert!(AppService::new(&store, &book)
+        .list_games()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
 fn stored_game_can_be_read_back_as_pgn() {
     let store = Store::open_in_memory().unwrap();
     import_pgn(&store, SAMPLE).unwrap();
-    let id = store.list_games().unwrap()[0].id;
+    let book = OpeningBook::empty();
+    let id = AppService::new(&store, &book).list_games().unwrap()[0].id;
     let pgn = store.game_pgn(id).unwrap().unwrap();
     assert!(
         chess_review_core::pgn::parse_pgn(&pgn).unwrap()[0]
@@ -62,7 +71,9 @@ fn stored_game_can_be_read_back_as_pgn() {
 fn analysis_cache_roundtrip() {
     let store = Store::open_in_memory().unwrap();
     import_pgn(&store, SAMPLE).unwrap();
-    let id = store.list_games().unwrap()[0].id;
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    let id = svc.list_games().unwrap()[0].id;
     assert!(store.get_analysis(id).unwrap().is_none());
     let evals = vec![
         an(10),
@@ -76,7 +87,10 @@ fn analysis_cache_roundtrip() {
     assert_eq!(store.get_analysis(id).unwrap().unwrap(), evals);
     store.save_analysis(id, &evals[..1]).unwrap(); // substitui
     assert_eq!(store.get_analysis(id).unwrap().unwrap().len(), 1);
-    assert!(store.list_games().unwrap()[0].analysed);
+    assert_eq!(
+        svc.list_games().unwrap()[0].analysis,
+        AnalysisStatus::Partial { done: 1, total: 57 }
+    );
 }
 
 #[test]
@@ -95,7 +109,11 @@ fn settings_roundtrip_and_persistence_across_reopen() {
         store.get_setting("username").unwrap().as_deref(),
         Some("JogadorA2")
     );
-    assert_eq!(store.list_games().unwrap().len(), 1);
+    let book = OpeningBook::empty();
+    assert_eq!(
+        AppService::new(&store, &book).list_games().unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -111,12 +129,19 @@ fn import_pgn_skips_variants_and_unreadable_and_counts_them() {
     assert_eq!(report.total_games, 2);
     assert_eq!(report.skipped_variants, 1);
     assert_eq!(report.skipped_unreadable, 1);
-    assert_eq!(store.list_games().unwrap().len(), 2);
+    let book = OpeningBook::empty();
+    assert_eq!(
+        AppService::new(&store, &book).list_games().unwrap().len(),
+        2
+    );
 
     // Só variantes/ilegíveis -> erro sem gravar nada
     let empty_store = Store::open_in_memory().unwrap();
     assert!(import_pgn(&empty_store, variant).is_err());
-    assert!(empty_store.list_games().unwrap().is_empty());
+    assert!(AppService::new(&empty_store, &book)
+        .list_games()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -168,13 +193,17 @@ fn migration_2_cleans_nonstandard_fen_analyses_and_triggers_clear_summaries() {
     assert!(store.get_analysis(1).unwrap().is_some());
     assert!(store.get_analysis(2).unwrap().is_some());
     assert!(store.get_analysis(3).unwrap().is_none());
-    assert_eq!(store.list_games().unwrap().len(), 3);
+    let book = OpeningBook::empty();
+    assert_eq!(
+        AppService::new(&store, &book).list_games().unwrap().len(),
+        3
+    );
 
     // Gatilhos de INSERT e UPDATE em analyses apagam game_summaries da partida.
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     let insert_summary = |id: i64| {
         conn.execute(
-            "INSERT INTO game_summaries (game_id, version, ply_count, analysed_positions) VALUES (?1, 1, 2, 1)",
+            "INSERT OR REPLACE INTO game_summaries (game_id, version, ply_count, analysed_positions) VALUES (?1, 1, 2, 1)",
             [id],
         )
         .unwrap();

@@ -226,9 +226,17 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
                 <span className="muted">{formatTimeControl(g.time_control)}</span>
                 <span className="muted num">{formatDate(g.date)}</span>
                 <span
-                  className={`status-chip ${g.analysed ? "status-chip--ok" : "status-chip--pending"}`}
+                  className={`status-chip ${g.analysis.status === "complete" ? "status-chip--ok" : "status-chip--pending"}`}
                 >
-                  {g.analysed ? "Analisada" : "Não analisada"}
+                  {g.analysis.status === "complete"
+                    ? "Analisada"
+                    : g.analysis.status === "partial"
+                      ? `${g.analysis.done} de ${g.analysis.total}`
+                      : g.analysis.status === "unsupported"
+                        ? "Não suportada"
+                        : g.ply_count === 0
+                          ? "Sem lances"
+                          : "Não analisada"}
                 </span>
               </button>
             </li>

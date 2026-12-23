@@ -18,26 +18,34 @@ const settings: tauriApi.Settings = {
 function gameRow(id: number): tauriApi.GameRow {
   return {
     id,
-    key: `k${id}`,
     white: "JogadorA",
     black: `Oponente${id}`,
     white_elo: 1500,
     black_elo: 1490,
     result: "1-0",
     date: "2026.12.20",
-    link: null,
     time_control: "600",
-    analysed: false,
+    user_color: null,
+    user_result: null,
+    opening: null,
+    ply_count: 1,
+    analysis: { status: "none" },
   };
 }
 
 function reviewOf(id: number): tauriApi.ReviewPayload {
-  const { id: game_id, key: _key, ...game } = gameRow(id);
+  const {
+    id: game_id,
+    user_result: _ur,
+    ply_count: _pc,
+    analysis: _an,
+    ...game
+  } = gameRow(id);
   return {
     ...game,
     game_id,
-    user_color: null,
-    opening: null,
+    link: null,
+    analysed: false,
     initial_eval: null,
     pgn: "",
     accuracy_white: null,

@@ -15,19 +15,32 @@ pub enum StoreError {
     Pgn(#[from] PgnError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct GameRow {
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummaryOutput {
+    pub ply_count: Option<u32>,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub analysed_positions: u32,
+    pub accuracy_white: Option<f32>,
+    pub accuracy_black: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameSummaryRow {
     pub id: i64,
-    pub key: String,
     pub white: String,
     pub black: String,
     pub white_elo: Option<u32>,
     pub black_elo: Option<u32>,
     pub result: String,
     pub date: Option<String>,
-    pub link: Option<String>,
     pub time_control: Option<String>,
-    pub analysed: bool,
+    pub ply_count: Option<u32>,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub analysed_positions: u32,
+    pub accuracy_white: Option<f32>,
+    pub accuracy_black: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -124,25 +137,92 @@ impl Store {
         Ok(n > 0)
     }
 
-    pub fn list_games(&self) -> Result<Vec<GameRow>, StoreError> {
+    /// Preenche até `limit` resumos ausentes ou com versão diferente em uma transação `IMMEDIATE`.
+    pub fn populate_summaries_batch(
+        &self,
+        version: u32,
+        limit: usize,
+        compute: impl Fn(&str, Option<&str>) -> SummaryOutput,
+    ) -> Result<usize, StoreError> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<usize, StoreError> {
+            let mut stmt = self.conn.prepare(
+                "SELECT g.id, g.pgn, a.evals_json
+                   FROM games g
+                   LEFT JOIN analyses a ON a.game_id = g.id
+                   LEFT JOIN game_summaries s ON s.game_id = g.id
+                  WHERE s.game_id IS NULL OR s.version != ?1
+                  ORDER BY g.id
+                  LIMIT ?2",
+            )?;
+            let pending: Vec<(i64, String, Option<String>)> = stmt
+                .query_map(params![version, limit as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            drop(stmt);
+
+            if pending.is_empty() {
+                return Ok(0);
+            }
+
+            let mut insert = self.conn.prepare(
+                "INSERT OR REPLACE INTO game_summaries
+                    (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for (game_id, pgn, evals_json) in &pending {
+                let s = compute(pgn, evals_json.as_deref());
+                insert.execute(params![
+                    game_id,
+                    version,
+                    s.ply_count,
+                    s.eco,
+                    s.opening,
+                    s.analysed_positions,
+                    s.accuracy_white,
+                    s.accuracy_black,
+                ])?;
+            }
+            Ok(pending.len())
+        })();
+
+        match res {
+            Ok(n) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(n)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
+
+    pub fn list_game_summaries(&self) -> Result<Vec<GameSummaryRow>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT g.id, g.key, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.link, g.time_control,
-                    EXISTS(SELECT 1 FROM analyses a WHERE a.game_id = g.id)
-             FROM games g ORDER BY g.date DESC, g.id DESC",
+            "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.time_control,
+                    s.ply_count, s.eco, s.opening, s.analysed_positions, s.accuracy_white, s.accuracy_black
+               FROM games g
+               JOIN game_summaries s ON s.game_id = g.id
+              ORDER BY g.date DESC, g.id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(GameRow {
+            Ok(GameSummaryRow {
                 id: r.get(0)?,
-                key: r.get(1)?,
-                white: r.get(2)?,
-                black: r.get(3)?,
-                white_elo: r.get(4)?,
-                black_elo: r.get(5)?,
-                result: r.get(6)?,
-                date: r.get(7)?,
-                link: r.get(8)?,
-                time_control: r.get(9)?,
-                analysed: r.get(10)?,
+                white: r.get(1)?,
+                black: r.get(2)?,
+                white_elo: r.get(3)?,
+                black_elo: r.get(4)?,
+                result: r.get(5)?,
+                date: r.get(6)?,
+                time_control: r.get(7)?,
+                ply_count: r.get(8)?,
+                eco: r.get(9)?,
+                opening: r.get(10)?,
+                analysed_positions: r.get(11)?,
+                accuracy_white: r.get(12)?,
+                accuracy_black: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -1,6 +1,8 @@
+use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{
     parse_archive, sync_recent, ChessComSource, RemoteGame, SyncError,
 };
+use chess_review_core::service::AppService;
 use chess_review_core::store::Store;
 use std::cell::RefCell;
 
@@ -58,7 +60,11 @@ fn sync_fetches_current_and_previous_month_and_is_idempotent() {
             .new_games,
         0
     );
-    assert_eq!(store.list_games().unwrap().len(), 1);
+    let book = OpeningBook::empty();
+    assert_eq!(
+        AppService::new(&store, &book).list_games().unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -70,7 +76,11 @@ fn sync_in_january_looks_at_previous_december() {
     };
     sync_recent(&src, &store, "JogadorA", (2027, 1)).unwrap();
     assert_eq!(*src.asked.borrow(), vec![(2027, 1), (2026, 12)]);
-    assert_eq!(store.list_games().unwrap().len(), 1);
+    let book = OpeningBook::empty();
+    assert_eq!(
+        AppService::new(&store, &book).list_games().unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -82,7 +92,11 @@ fn network_failure_is_reported_and_leaves_store_untouched() {
     };
     let err = sync_recent(&src, &store, "JogadorA", (2026, 12)).unwrap_err();
     assert!(err.to_string().contains("sem conexão"), "{err}");
-    assert!(store.list_games().unwrap().is_empty());
+    let book = OpeningBook::empty();
+    assert!(AppService::new(&store, &book)
+        .list_games()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -110,8 +124,9 @@ fn http_source_rejects_invalid_username_and_sync_dedups_by_url_when_link_missing
     let store = Store::open_in_memory().unwrap();
     let r1 = sync_recent(&NoLinkSource, &store, "JogadorA", (2026, 12)).unwrap();
     assert_eq!(r1.new_games, 1);
-    let games = store.list_games().unwrap();
-    assert_eq!(games[0].key, "https://www.chess.com/game/live/nolink-123");
+    let book = OpeningBook::empty();
+    let games = AppService::new(&store, &book).list_games().unwrap();
+    assert_eq!(games.len(), 1);
     let r2 = sync_recent(&NoLinkSource, &store, "JogadorA", (2026, 12)).unwrap();
     assert_eq!(r2.new_games, 0);
 }
