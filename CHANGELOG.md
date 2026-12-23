@@ -1,14 +1,16 @@
 # Changelog
 
-## [Não publicado]
+## 0.4.0
 
-Parte A da P9 (dados, sincronização e tabela de Partidas). A análise em lote e o fechamento da `0.4.0` entram na Parte B.
+Tela de Partidas redesenhada com filtros combinados, sincronização por período e análise em lote.
 
-- feat(ui): tabela de Partidas redesenhada com resultado do ponto de vista do usuário, precisão, abertura, ritmo, data e status (`Analisada`, `Parcial`, `Não analisada`, `Sem lances`, `Não suportada`), paginação em blocos de 100 ("Mostrar mais"), filtros combinados (cor, resultado e status), busca por oponente/abertura/ECO e preservação dos filtros e da rolagem ao voltar da Revisão.
-- feat(ui): sincronização acima das telas (`SyncProvider`) com barra de progresso por mês, cancelamento, ação separada para **Buscar histórico completo** (com confirmação), avisos de partidas ignoradas ou interrupção e busca automática apenas ao abrir o app ou trocar o usuário configurado.
-- feat(core): sincronização dos últimos 90 dias (ou histórico completo), pulando meses fechados (48 h após o fim do mês), com gravação por mês em transação, tratamento de `404`/`410`/`429` (`Retry-After` ou espera exponencial), timeout de 60 s e limite de 64 MB por resposta.
-- feat(core): suporte a `[FEN]` inicial no PGN e na Revisão (com rótulo acessível de fim da partida no tabuleiro), rejeição de variantes e `read_games` para pular partidas ilegíveis sem interromper o mês ou a importação manual.
-- feat(core): migration 2 com `game_summaries` (resumos pré-calculados invalidados por gatilhos), `sync_months`, remoção de análises antigas com `[FEN]` fora do padrão, salvamento das posições já analisadas em falha do motor e dicionário em `docs/banco-de-dados.md` conferido por teste.
+- feat(ui): tabela de Partidas redesenhada com resultado do ponto de vista do usuário, precisão, abertura, ritmo, data e status (`Analisada`, `Parcial`, `Não analisada`, `Sem lances`, `Não suportada`), paginação em blocos de 100 ("Mostrar mais"), filtros combinados (cor, resultado e status), busca por oponente/abertura/ECO sem acentos, preservação dos filtros/linhas/rolagem ao voltar da Revisão e motivo visível nos filtros desabilitados (`aria-describedby`).
+- feat(ui): botão **Analisar pendentes em lote** (sobre as partidas pendentes/parciais que passam nos filtros), confirmação com estimativa de tempo por ritmo medido (`analysis_pace`), barra de progresso `BatchBar` com cancelamento atual/total e resumo de falhas.
+- feat(ui): sincronização acima das telas (`SyncProvider`) com barra de progresso por mês, cancelamento, ação separada para **Buscar histórico completo** (com confirmação), avisos de partidas ignoradas ou interrupção e busca automática ao abrir o app ou trocar o usuário configurado (cancelando busca anterior em curso).
+- feat(core): fila única de análises (`AnalysisQueue`) com um Stockfish por vez, prioridade para análise individual à frente do lote, pausa e retomada coordenadas com a atualização do app (`stop_all`/`allow_new`) e parada automática após falha ao abrir o motor ou 3 falhas seguidas no lote.
+- feat(core): sincronização dos últimos 90 dias (ou histórico completo) consultando `/archives` nos dois modos, pulando meses fechados (48 h após o fim do mês), com gravação por mês em transação `IMMEDIATE`, tratamento de `404`/`410`/`429` (`Retry-After` ou espera exponencial), timeout de 60 s e limite de 64 MB por resposta.
+- feat(core): suporte a `[FEN]` inicial no PGN e na Revisão (com rótulo acessível de fim da partida no tabuleiro), preservação de comentários `;` e `[...]` multilinhas e BOM UTF-8, rejeição de variantes e `read_games` para pular partidas ilegíveis sem interromper o mês ou a importação manual.
+- feat(core): migration 2 serializada com `BEGIN IMMEDIATE` (`game_summaries` invalidados por gatilhos, `sync_months`, remoção de análises antigas com `[FEN]` fora do padrão), salvamento das posições já analisadas em falha do motor e dicionário em `docs/banco-de-dados.md` conferido por teste.
 
 ## 0.3.0
 
