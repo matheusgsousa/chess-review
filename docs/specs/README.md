@@ -10,8 +10,8 @@ Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplo
 | [P5: UI e camada de aplicação](2026-12-22-p5-tauri-ui.md) | Implementada |
 | [P6: Releases plug-and-play](2026-12-22-p6-plug-and-play-releases.md) | Implementada |
 | [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Implementada, com itens não verificados em uso real |
-| [Redesign: visão geral (P8 a P10)](2026-12-23-redesign-visao-geral.md) | Draft |
-| [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Em implementação |
+| [Redesign: visão geral (P8 a P10)](2026-12-23-redesign-visao-geral.md) | Em implementação (P8 implementada) |
+| [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Implementada, com itens não verificados no app real |
 
 ## Template obrigatório de Spec
 

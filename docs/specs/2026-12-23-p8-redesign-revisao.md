@@ -1,7 +1,7 @@
 # Spec: P8 — Visual novo, barra lateral e Revisão
 
 - **Data:** 2026-12-23
-- **Status:** Em implementação
+- **Status:** Implementada, com itens [não verificados no app real](../plans/2026-12-23-p8-redesign-revisao.md#não-verificado-no-app-real)
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p8-redesign-revisao.md](../plans/2026-12-23-p8-redesign-revisao.md)
 

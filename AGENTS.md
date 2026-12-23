@@ -4,7 +4,7 @@ Instruções para qualquer agente de IA neste repositório. Esta é a fonte úni
 
 ## Objetivo
 
-App desktop (Windows e Linux) que gera revisão lance a lance de partidas do chess.com (Melhor, Erro, Erro grave, Livro...) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
+App desktop (Windows e Linux) que gera revisão lance a lance de partidas do chess.com (Melhor, Erro, Capivara, Livro...) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
 
 ## Stack
 
@@ -35,7 +35,13 @@ O `src-tauri` não compila no container, por falta do `webkit2gtk`. Quem o compi
 
 - `crates/core/`: lógica pura (PGN, UCI, classificação, SQLite, sync, regras de atualização).
 - `src-tauri/`: comandos e eventos Tauri finos.
-- `ui/`: frontend React.
+- `ui/`: frontend React. Em `ui/src/`:
+  - `api/tauri.ts`: único arquivo que fala com o Tauri.
+  - `screens/`: Partidas, Revisão e Configurações.
+  - `components/`: `layout/` (barra lateral), `review/` (partes da Revisão) e `ui/` (peças, ícones e selo da classe).
+  - `lib/`: posição, formatos, classes dos lances (`moveClass.ts`) e a análise em andamento (`analysis.tsx`).
+  - `styles/`: `tokens.css` (cores e medidas) e `app.css`.
+  - `assets/pieces/`: peças em SVG e a licença delas.
 - `scripts/`: `release-assets.sh` (confere a tag, renomeia os pacotes e gera o `latest.json`), seus testes em `scripts/tests/` e o script do Windows, que só gera pacotes locais sem assinatura.
 - `packaging/arch/`: pacote Arch.
 - `.github/workflows/`: `ci.yml` (PR e `main`, sem secrets) e `release.yml` (tag `vX.Y.Z`).

@@ -2,7 +2,7 @@
 
 - **Spec:** [2026-12-23-p8-redesign-revisao.md](../specs/2026-12-23-p8-redesign-revisao.md)
 - **Branch:** `feat/redesign-review`
-- **Status:** Em implementação (sinal do usuário em 2026-12-23)
+- **Status:** Concluído em 2026-12-23, com itens [não verificados no app real](#não-verificado-no-app-real)
 
 **Cuidados:**
 - Um teste por vez, Red → Green. Cada fatia termina com as suítes verdes, commit e push.
@@ -35,7 +35,16 @@
 
 - [ ] Suítes, build e CI verdes, inclusive a compilação do `src-tauri` em Windows e Linux.
 - [ ] Critérios de aceite conferidos um a um. O QA lista o que depende do app aberto no Windows ou no AppImage.
-- [ ] Docs Agent: README, AGENTS.md ("Erro grave" → "Capivara"), CHANGELOG, uma decisão em `docs/decisions/` sobre a abordagem e os status da spec e do plano.
+- [x] Docs Agent: README, AGENTS.md ("Erro grave" → "Capivara"), CHANGELOG, uma decisão em `docs/decisions/` sobre a abordagem e os status da spec e do plano.
 - [ ] Ops Agent e Reviewer no head final; merge.
 - [ ] Tag `v0.3.0` depois do merge e conferência dos arquivos da Release.
 - [ ] **Usuário, no Windows:** atualizar da `0.2.1` pelo botão e abrir uma partida já analisada.
+
+## Não verificado no app real
+
+Os testes da UI rodam em jsdom, sem medir layout, e o CI só compila o app. Falta conferir com ele aberto:
+
+- tabuleiro, peças e contraste no WebView2 (Windows) e no WebKitGTK (AppImage), a 1200x800 e a 900x640, com e sem o aviso de atualização (critérios 9 e 12);
+- cópia do PGN para o clipboard nos dois sistemas (critério 8);
+- atualização da `0.2.1` para a `0.3.0` pelo botão, e uma partida já analisada aberta depois dela (critérios 2 e 10);
+- análise com o Stockfish real ao trocar de tela, cancelar e retomar (critério 7).

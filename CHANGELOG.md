@@ -4,10 +4,10 @@
 
 Visual novo e Revisão redesenhada. As partidas já analisadas abrem completas, sem nova análise.
 
-- feat(ui): o app ocupa a janela inteira, com barra lateral (Partidas, Revisão e Configurações). **Revisão** reabre a última partida vista.
+- feat(ui): o app ocupa a janela inteira, com barra lateral (Partidas, Revisão e Configurações). **Revisão** reabre a última partida vista desde que o app foi aberto.
 - feat(ui): tabuleiro do maior tamanho que couber, com peças desenhadas, coordenadas, último lance destacado e o símbolo da classe na casa de destino. Do lado, a barra de avaliação acompanha a inversão.
 - feat(ui): barras dos jogadores com rating, "você", peças capturadas, vantagem de material e relógio. Nas suas partidas de pretas, o tabuleiro abre invertido.
-- feat(ui): painel com abertura, ritmo e data, cartão do lance ("Melhor era Nf3"), tabela em duas colunas e gráfico com marcas nos erros.
+- feat(ui): painel com abertura, ritmo e data, cartão do lance ("Melhor era Nf3"), tabela em duas colunas e gráfico com marcas em Erro e Capivara.
 - feat(ui): botão para copiar o PGN e tecla **F** para inverter o tabuleiro.
 - feat(ui): a análise continua ao trocar de tela, com o progresso e o cancelamento à espera na volta.
 - feat(ui): "Erro grave" passa a se chamar **"Capivara"**.

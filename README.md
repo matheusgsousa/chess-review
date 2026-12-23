@@ -2,6 +2,22 @@
 
 Revisão de partidas do chess.com com Stockfish (Tauri 2 + Rust + React). Veja [AGENTS.md](AGENTS.md) e [docs/specs/](docs/specs/).
 
+## O que o app faz
+
+- **Partidas:** lista as partidas salvas. Sincroniza as do chess.com (mês atual e anterior) e importa PGN colado ou de um arquivo.
+- **Revisão:** mostra a partida lance a lance, com avaliação, precisão de cada lado, abertura, relógios e material capturado. O Stockfish analisa a partida quando você clica em **Analisar partida**, e o resultado fica salvo. Dá para trocar de tela durante a análise.
+- **Configurações:** motor, profundidade, threads, memória, usuário do chess.com, atualizações e licenças.
+
+Cada lance recebe uma classe: Livro, Melhor, Excelente, Bom, Imprecisão, Erro ou Capivara (o erro grave). Nas três últimas, uma seta no tabuleiro mostra o melhor lance.
+
+Atalhos da Revisão:
+
+| Tecla | Ação |
+|---|---|
+| ← e → | lance anterior e próximo |
+| Home e End | início e fim da partida |
+| F | inverte o tabuleiro |
+
 ## Instalação
 
 Os pacotes ficam na página de [Releases](https://github.com/matheusgsousa/chess-review/releases), com o **Stockfish 19 embutido**: não é preciso instalar o motor.
