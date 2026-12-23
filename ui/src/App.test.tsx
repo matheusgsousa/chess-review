@@ -36,6 +36,10 @@ function reviewOf(id: number): tauriApi.ReviewPayload {
   return {
     ...game,
     game_id,
+    user_color: null,
+    opening: null,
+    initial_eval: null,
+    pgn: "",
     accuracy_white: null,
     accuracy_black: null,
     plies: [
@@ -48,6 +52,8 @@ function reviewOf(id: number): tauriApi.ReviewPayload {
         fen_after: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
         clock_ms: null,
         review: null,
+        eval_after: null,
+        best_san: null,
       },
     ],
   };

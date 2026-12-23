@@ -103,6 +103,15 @@ p {
   border-right: 1px solid var(--color-border);
 }
 
+.sidebar__logo {
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--space-4);
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--color-accent);
+}
+
 .sidebar__item {
   width: 60px;
   padding: var(--space-2) 0;
@@ -349,6 +358,20 @@ textarea::placeholder {
   gap: var(--space-2);
 }
 
+.credits summary {
+  padding: var(--space-3) var(--space-4);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.credits pre {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-4);
+  white-space: pre-wrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 /* ---------- Partidas ---------- */
 .game-list {
   margin: 0;
@@ -409,6 +432,337 @@ textarea::placeholder {
 .players__rating {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+/* ---------- Revisão: tabuleiro ---------- */
+.review {
+  display: flex;
+  height: 100%;
+}
+
+.review-stage {
+  flex: 1;
+  min-width: 0;
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+/* O maior quadrado que cabe entre as barras dos jogadores e ao lado da avaliação. */
+.review-stage > * {
+  --board-size: min(
+    calc(100cqh - 2 * var(--player-bar-height) - 2 * var(--space-2) - 2 * var(--space-4)),
+    calc(100cqw - var(--eval-bar-width) - var(--space-2) - 2 * var(--space-6))
+  );
+}
+
+.review-stage__board-row {
+  display: flex;
+  gap: var(--space-2);
+  height: var(--board-size);
+}
+
+.board {
+  position: relative;
+  container-type: size;
+  width: var(--board-size);
+  height: var(--board-size);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-board);
+  user-select: none;
+}
+
+.board__grid {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+
+.square {
+  position: relative;
+}
+
+.square--light {
+  background: var(--board-light);
+  color: var(--board-dark);
+}
+
+.square--dark {
+  background: var(--board-dark);
+  color: var(--board-light);
+}
+
+.square--light.square--highlight {
+  background: var(--board-light-highlight);
+}
+
+.square--dark.square--highlight {
+  background: var(--board-dark-highlight);
+}
+
+.square:first-child {
+  border-top-left-radius: var(--radius-sm);
+}
+
+.square:nth-child(8) {
+  border-top-right-radius: var(--radius-sm);
+}
+
+.square:nth-child(57) {
+  border-bottom-left-radius: var(--radius-sm);
+}
+
+.square:last-child {
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+.square .piece {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.square__rank,
+.square__file {
+  position: absolute;
+  font-size: max(10px, 1.7cqw);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.square__rank {
+  left: 0.6cqw;
+  top: 0.5cqw;
+}
+
+.square__file {
+  right: 0.7cqw;
+  bottom: 0.5cqw;
+}
+
+.board__arrow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--board-arrow);
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.class-badge {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.square__badge {
+  position: absolute;
+  z-index: 2;
+  top: -1.2cqw;
+  right: -1.2cqw;
+  width: max(18px, 4.4cqw);
+  height: max(18px, 4.4cqw);
+  font-size: max(10px, 2.3cqw);
+  box-shadow: var(--shadow-badge);
+}
+
+.eval-bar {
+  position: relative;
+  width: var(--eval-bar-width);
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--eval-black);
+}
+
+.eval-bar--flipped {
+  flex-direction: column;
+}
+
+.eval-bar__white {
+  background: var(--eval-white);
+  transition: height 0.25s ease;
+}
+
+.eval-bar__label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+}
+
+.eval-bar__label--bottom {
+  bottom: 6px;
+}
+
+.eval-bar__label--top {
+  top: 6px;
+}
+
+.on-white {
+  color: var(--color-bg);
+}
+
+.on-black {
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eval-bar__white {
+    transition: none;
+  }
+}
+
+.player-bar {
+  width: calc(var(--board-size) + var(--eval-bar-width) + var(--space-2));
+  height: var(--player-bar-height);
+  padding-left: calc(var(--eval-bar-width) + var(--space-2));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.player-bar__avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+}
+
+.player-bar__avatar--white {
+  background: var(--board-dark);
+}
+
+.player-bar__avatar--black {
+  background: var(--board-light);
+}
+
+.sidebar__logo .piece,
+.player-bar__avatar .piece {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.player-bar__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.player-bar__name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.player-bar__name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-bar__name .muted {
+  font-size: var(--text-md);
+}
+
+.tag {
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.player-bar__material {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.player-bar__captured {
+  height: 20px;
+  padding: 0 6px 0 1px;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+/* As brancas tomam peças pretas, e vice-versa: o fundo é o que dá contraste. */
+.player-bar__captured--white {
+  background: var(--board-light);
+}
+
+.player-bar__captured--black {
+  background: var(--board-dark);
+}
+
+.player-bar__captured .piece {
+  width: 19px;
+  height: 19px;
+  margin-right: -5px;
+}
+
+.player-bar__advantage {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.clock {
+  flex-shrink: 0;
+  min-width: 96px;
+  height: 36px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-subtle);
+  font-size: 20px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.clock--white.clock--active {
+  background: var(--eval-white);
+  color: var(--color-bg);
+}
+
+.clock--black.clock--active {
+  background: var(--color-border);
+  color: #fff;
+}
+
+/* ---------- Revisão: painel ---------- */
+.review-panel {
+  flex-shrink: 0;
+  width: var(--review-panel-width);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--color-bg-sunken);
+  border-left: 1px solid var(--color-border);
 }
 
 /* Janelas menores que 1280 px: o painel da Revisão encolhe. */

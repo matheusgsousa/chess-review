@@ -9,7 +9,7 @@ import {
   type GameRow,
 } from "../api/tauri";
 import { Icon } from "../components/ui/Icon";
-import { errorMessage } from "../lib/format";
+import { errorMessage, formatDate, formatTimeControl } from "../lib/format";
 
 interface GameListScreenProps {
   onSelectGame: (gameId: number) => void;
@@ -223,8 +223,8 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
                   <GamePlayer side="black" name={g.black} elo={g.black_elo} />
                 </span>
                 <span className="game-row__result num">{g.result}</span>
-                <span className="muted">{g.time_control}</span>
-                <span className="muted num">{g.date}</span>
+                <span className="muted">{formatTimeControl(g.time_control)}</span>
+                <span className="muted num">{formatDate(g.date)}</span>
                 <span
                   className={`status-chip ${g.analysed ? "status-chip--ok" : "status-chip--pending"}`}
                 >

@@ -90,7 +90,7 @@ export function App() {
               </button>
             </div>
           ) : (
-            <ReviewScreen gameId={reviewedId} onBack={() => setPage("games")} />
+            <ReviewScreen key={reviewedId} gameId={reviewedId} onBack={() => setPage("games")} />
           ))}
         {page === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
       </AppShell>

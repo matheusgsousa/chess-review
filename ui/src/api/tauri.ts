@@ -25,6 +25,18 @@ export interface PlyReview {
   best_uci: string;
 }
 
+/** Avaliação sem depender de quem joga. */
+export type PositionEval =
+  /** Centipeões: positivo = brancas melhores. */
+  | { kind: "cp"; cp: number }
+  /** `moves` 0 = mate no tabuleiro. */
+  | { kind: "mate"; winner: Color; moves: number };
+
+export interface Opening {
+  eco: string;
+  name: string;
+}
+
 export interface PlyData {
   number: number;
   color: Color;
@@ -34,6 +46,10 @@ export interface PlyData {
   fen_after: string;
   clock_ms: number | null;
   review: PlyReview | null;
+  /** null se a partida não foi analisada. */
+  eval_after: PositionEval | null;
+  /** Melhor lance (SAN) na posição antes deste lance. */
+  best_san: string | null;
 }
 
 export interface GameRow {
@@ -61,14 +77,21 @@ export interface ReviewPayload {
   black: string;
   white_elo: number | null;
   black_elo: number | null;
+  /** null sem usuário configurado ou se ele não jogou a partida. */
+  user_color: Color | null;
   result: string;
   date: string | null;
   link: string | null;
   time_control: string | null;
+  opening: Opening | null;
   analysed: boolean;
   accuracy_white: number | null;
   accuracy_black: number | null;
+  /** null se a partida não foi analisada. */
+  initial_eval: PositionEval | null;
   plies: PlyData[];
+  /** PGN salvo, sem alteração. */
+  pgn: string;
 }
 
 export interface Settings {

@@ -1,0 +1,36 @@
+Peças de xadrez "Cburnett" (bB, bK, bN, bP, bQ, bR, wB, wK, wN, wP, wQ, wR)
+
+Autor: Colin M.L. Burnett (https://en.wikipedia.org/wiki/User:Cburnett),
+com ajustes posteriores de colaboradores do Wikimedia Commons.
+Origem: https://commons.wikimedia.org/wiki/File:Chess_klt45.svg e as outras
+onze páginas da série (qlt, rlt, blt, nlt, plt, kdt, qdt, rdt, bdt, ndt, pdt),
+baixadas em 2026-12-23.
+Mudanças aqui: nome dos arquivos e atributo viewBox.
+
+O autor oferece os arquivos sob GFDL, BSD ou GPL, à escolha de quem usa.
+Este projeto usa a licença BSD de 3 cláusulas, transcrita abaixo.
+
+Copyright © 2006-2007 Colin M.L. Burnett and contributors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the author nor the names of its contributors may be
+   used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+This software is provided by the author and contributors "as is" and any
+express or implied warranties, including, but not limited to, the implied
+warranties of merchantability and fitness for a particular purpose are
+disclaimed. In no event shall the author and contributors be liable for any
+direct, indirect, incidental, special, exemplary, or consequential damages
+(including, but not limited to, procurement of substitute goods or services;
+loss of use, data, or profits; or business interruption) however caused and on
+any theory of liability, whether in contract, strict liability, or tort
+(including negligence or otherwise) arising in any way out of the use of this
+software, even if advised of the possibility of such damage.

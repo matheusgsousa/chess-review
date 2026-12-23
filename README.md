@@ -135,3 +135,7 @@ O app não volta para uma versão menor. A contenção impede novas atualizaçõ
    Se a anterior não tem `latest.json` (caso da `0.1.0`), volte a versão ruim para rascunho com `gh release edit vX.Y.Z --draft`. A verificação de atualização falha até sair a próxima versão.
 2. Corrija e publique uma versão **maior** que a ruim. Ela vira a mais recente e chega também a quem já tinha atualizado.
 3. Se o defeito estiver na própria atualização, avise nas notas da Release que é preciso instalar à mão.
+
+## Créditos
+
+As peças do tabuleiro são o conjunto **Cburnett**, de [Colin M.L. Burnett](https://en.wikipedia.org/wiki/User:Cburnett), com ajustes de colaboradores do [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Chess_klt45.svg), sob a licença BSD de 3 cláusulas. Os arquivos e o texto da licença estão em [`ui/src/assets/pieces/`](ui/src/assets/pieces/LICENSE.txt), e o app mostra a licença em **Configurações → Créditos e licenças**.

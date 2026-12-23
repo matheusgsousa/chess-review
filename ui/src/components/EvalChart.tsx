@@ -57,7 +57,7 @@ export function EvalChart({
         {coords.map((c) => (
           <circle
             key={c.idx}
-            data-testid={`eval-point-${c.idx}`}
+            data-testid={`eval-point-${c.idx + 1}`}
             cx={c.x}
             cy={c.y}
             r={c.idx === selectedIndex ? 5 : 3}

@@ -1,4 +1,5 @@
 import { Icon, type IconName } from "../ui/Icon";
+import { Piece } from "../ui/Piece";
 
 export type Page = "games" | "review" | "settings";
 
@@ -23,6 +24,9 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
 
   return (
     <nav className="sidebar" aria-label="Navegação principal">
+      <div className="sidebar__logo">
+        <Piece code="N" />
+      </div>
       {item("games", "list", "Partidas")}
       {item("review", "review", "Revisão")}
       <div className="sidebar__spacer" />

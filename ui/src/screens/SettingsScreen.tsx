@@ -7,6 +7,7 @@ import {
   type AvailableUpdate,
   type EngineStatusDto,
 } from "../api/tauri";
+import piecesLicense from "../assets/pieces/LICENSE.txt?raw";
 import { UpdateSettings } from "../components/UpdateSettings";
 import { errorMessage } from "../lib/format";
 
@@ -260,6 +261,11 @@ export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
       </form>
 
       <UpdateSettings onUpdateFound={onUpdateFound} />
+
+      <details className="card credits">
+        <summary>Créditos e licenças</summary>
+        <pre>{piecesLicense}</pre>
+      </details>
     </section>
   );
 }
