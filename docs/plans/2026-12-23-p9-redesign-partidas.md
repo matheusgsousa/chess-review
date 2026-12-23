@@ -1,7 +1,7 @@
 # Plano: P9 — Partidas com filtros, sincronização por período e análise em lote
 
 - **Spec:** [2026-12-23-p9-redesign-partidas.md](../specs/2026-12-23-p9-redesign-partidas.md)
-- **Status:** Aguardando aprovação
+- **Status:** Em andamento
 
 **Entrega:** dois PRs, uma versão (spec, seção 2.8).
 

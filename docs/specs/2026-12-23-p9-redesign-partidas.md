@@ -1,7 +1,7 @@
 # Spec: P9 — Partidas com filtros, sincronização por período e análise em lote
 
 - **Data:** 2026-12-23
-- **Status:** Draft
+- **Status:** Em implementação
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p9-redesign-partidas.md](../plans/2026-12-23-p9-redesign-partidas.md)
 
