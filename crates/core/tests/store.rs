@@ -118,3 +118,83 @@ fn import_pgn_skips_variants_and_unreadable_and_counts_them() {
     assert!(import_pgn(&empty_store, variant).is_err());
     assert!(empty_store.list_games().unwrap().is_empty());
 }
+
+#[test]
+fn migration_2_cleans_nonstandard_fen_analyses_and_triggers_clear_summaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("v030.db");
+
+    // Simula um banco da 0.3.0 (user_version = 1) com 3 partidas analisadas.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE games (
+                id INTEGER PRIMARY KEY,
+                key TEXT NOT NULL UNIQUE,
+                white TEXT NOT NULL, black TEXT NOT NULL,
+                white_elo INTEGER, black_elo INTEGER,
+                result TEXT NOT NULL, date TEXT, link TEXT, time_control TEXT,
+                pgn TEXT NOT NULL
+             );
+             CREATE TABLE analyses (
+                game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+                evals_json TEXT NOT NULL
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+
+        let eval_json = serde_json::to_string(&vec![an(10)]).unwrap();
+        conn.execute(
+            "INSERT INTO games (id, key, white, black, result, pgn) VALUES
+             (1, 'k1', 'JogadorA', 'JogadorB', '*', '1. e4 e5 *'),
+             (2, 'k2', 'JogadorA', 'JogadorB', '*', '[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\"]\n1. e4 *'),
+             (3, 'k3', 'JogadorA', 'JogadorB', '*', '[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n1. e4 *')",
+            [],
+        )
+        .unwrap();
+        for id in [1, 2, 3] {
+            conn.execute(
+                "INSERT INTO analyses (game_id, evals_json) VALUES (?1, ?2)",
+                rusqlite::params![id, eval_json],
+            )
+            .unwrap();
+        }
+    }
+
+    let store = Store::open(&db_path).unwrap();
+    assert!(store.get_analysis(1).unwrap().is_some());
+    assert!(store.get_analysis(2).unwrap().is_some());
+    assert!(store.get_analysis(3).unwrap().is_none());
+    assert_eq!(store.list_games().unwrap().len(), 3);
+
+    // Gatilhos de INSERT e UPDATE em analyses apagam game_summaries da partida.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let insert_summary = |id: i64| {
+        conn.execute(
+            "INSERT INTO game_summaries (game_id, version, ply_count, analysed_positions) VALUES (?1, 1, 2, 1)",
+            [id],
+        )
+        .unwrap();
+    };
+    let count_summary = |id: i64| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM game_summaries WHERE game_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+
+    insert_summary(3);
+    assert_eq!(count_summary(3), 1);
+    store.save_analysis(3, &[an(5)]).unwrap(); // INSERT trigger
+    assert_eq!(count_summary(3), 0);
+
+    insert_summary(3);
+    assert_eq!(count_summary(3), 1);
+    store.save_analysis(3, &[an(15)]).unwrap(); // UPDATE trigger
+    assert_eq!(count_summary(3), 0);
+}

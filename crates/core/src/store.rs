@@ -42,7 +42,8 @@ pub struct Store {
     conn: Connection,
 }
 
-const MIGRATIONS: &[&str] = &["CREATE TABLE games (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE games (
         id INTEGER PRIMARY KEY,
         key TEXT NOT NULL UNIQUE,
         white TEXT NOT NULL, black TEXT NOT NULL,
@@ -54,7 +55,38 @@ const MIGRATIONS: &[&str] = &["CREATE TABLE games (
         game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
         evals_json TEXT NOT NULL
      );
-     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);"];
+     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    "CREATE TABLE game_summaries (
+        game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        ply_count INTEGER,
+        eco TEXT,
+        opening TEXT,
+        analysed_positions INTEGER NOT NULL,
+        accuracy_white REAL,
+        accuracy_black REAL,
+        CHECK ((eco IS NULL) = (opening IS NULL)),
+        CHECK ((accuracy_white IS NULL) = (accuracy_black IS NULL))
+    );
+    CREATE TRIGGER analyses_inserted AFTER INSERT ON analyses BEGIN
+        DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+    END;
+    CREATE TRIGGER analyses_updated AFTER UPDATE ON analyses BEGIN
+        DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+    END;
+    CREATE TABLE sync_months (
+        username TEXT NOT NULL,
+        month TEXT NOT NULL
+            CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(month, 6) BETWEEN '01' AND '12'),
+        synced_at INTEGER NOT NULL,
+        PRIMARY KEY (username, month)
+    );
+    DELETE FROM analyses WHERE game_id IN (
+        SELECT id FROM games
+         WHERE instr(pgn, '[FEN \"') > 0
+           AND instr(pgn, '[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq ') = 0
+    );",
+];
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
