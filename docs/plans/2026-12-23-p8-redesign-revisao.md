@@ -2,12 +2,12 @@
 
 - **Spec:** [2026-12-23-p8-redesign-revisao.md](../specs/2026-12-23-p8-redesign-revisao.md)
 - **Branch:** `feat/redesign-review`
-- **Status:** Aguardando o sinal do usuário
+- **Status:** Em implementação (sinal do usuário em 2026-12-23)
 
 **Cuidados:**
 - Um teste por vez, Red → Green. Cada fatia termina com as suítes verdes, commit e push.
 - Testes da UI em uma cópia de `ui/` fora do repositório, com `npm ci`. Não alterar o `package-lock.json`, exceto pela versão na fatia 9.
-- O pacote do usuário é referência: adaptar cada arquivo às decisões da seção 2.6 da spec. Não trazer Dashboard, filtros, Brilhante nem CSS sem uso.
+- O pacote do usuário é referência: adaptar cada arquivo às decisões da seção 2.7 da spec. Não trazer Dashboard, filtros, Brilhante nem CSS sem uso.
 
 **Comandos:** `cargo test --workspace`, `cargo fmt --all --check` e `cargo clippy --workspace --all-targets -- -D warnings` na raiz; `npm test && npm run build` na cópia da UI.
 
@@ -24,7 +24,7 @@
 
 5. [ ] **Casca:** `AppShell`, `Sidebar`, `Icon`, tokens e CSS base; aviso de atualização na coluna de conteúdo; Partidas e Configurações com as classes novas e rolagem interna; estado vazio da Revisão. A tela de Revisão atual continua funcionando dentro da casca. Testes: `App.test.tsx`, mais os atuais de Partidas, Configurações e aviso.
 6. [ ] **Análise que sobrevive à navegação:** `useAnalysis` acima das telas, ligado à Revisão atual. Casos: sair e voltar, não iniciar duas vezes, concluir fora da tela, falhar e cancelar. Teste: `App.test.tsx`.
-7. [ ] **Revisão, tabuleiro:** tipos em `api/tauri.ts`; tabuleiro que escala, com selo e seta; barra de avaliação; barras dos jogadores com material e relógio; orientação e "você". Testes: `lib/chess.test.ts`, `lib/format.test.ts` e `ReviewScreen.test.tsx`.
+7. [ ] **Revisão, tabuleiro:** tipos em `api/tauri.ts`; peças Cburnett em SVG, com licença, crédito no README e em Configurações; tabuleiro que escala, com selo e seta; barra de avaliação; barras dos jogadores com material e relógio; orientação e "você"; abre na posição inicial. Testes: `lib/chess.test.ts`, `lib/format.test.ts` e `ReviewScreen.test.tsx`.
 8. [ ] **Revisão, painel:** cabeçalho, cartão do lance com "Capivara", tabela, gráfico ou bloco de análise, controles, teclado e copiar PGN. Remover `styles.css` e os componentes antigos sem uso. Teste: `ReviewScreen.test.tsx`.
 
 ### Versão

@@ -1,7 +1,7 @@
 # Spec: P8 — Visual novo, barra lateral e Revisão
 
 - **Data:** 2026-12-23
-- **Status:** Draft
+- **Status:** Em implementação
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p8-redesign-revisao.md](../plans/2026-12-23-p8-redesign-revisao.md)
 
@@ -13,6 +13,12 @@
 - **Referência:** pacote de redesign do usuário. "Pacote", abaixo, é ele.
 - **Dados:** o banco guarda o PGN e as avaliações do motor por posição (`evals_json`, com cp/mate e melhor lance). Tudo o que a Revisão nova pede sai daí. **Não há mudança de tabela nem migration, e nenhuma partida é reanalisada.**
 - **Restrições:** o `src-tauri` não compila no container; o CI o compila. Testes da UI rodam em uma cópia de `ui/` fora do repositório. O repositório é público: só nomes fictícios.
+
+### Decisões do usuário (2026-12-23)
+
+- A partida abre na **posição inicial**.
+- As peças são **desenhadas (SVG)**, e não símbolos Unicode: no tabuleiro, nas capturas e no avatar.
+- O rótulo **"Capivara"** está confirmado.
 
 ## 2. Requisitos
 
@@ -45,14 +51,20 @@
 
 ### 2.4 Partidas e Configurações
 
-Mesmas funções e textos de hoje, com o visual novo: sincronizar, colar PGN, escolher arquivo, convite sem usuário, lista com status, motor (escolher, usar embutido, testar), limites e "Atualizações".
+Mesmas funções e textos de hoje, com o visual novo. Na lista, data e ritmo usam o mesmo formato da Revisão, como no pacote: sincronizar, colar PGN, escolher arquivo, convite sem usuário, lista com status, motor (escolher, usar embutido, testar), limites e "Atualizações".
 
 ### 2.5 Classificação
 
 - "Erro grave" passa a se chamar **"Capivara"** na tela. No core e no JSON continua `Blunder`.
 - Rótulo, frase, símbolo e cores ficam em um único mapa `Record<MoveClass, …>`. Incluir `Brilliant` no futuro é acrescentar a variante ao tipo, e o compilador aponta o que falta. Nada de Brilhante entra agora.
 
-### 2.6 Problemas do pacote e decisões
+### 2.6 Peças
+
+- Conjunto **Cburnett** (12 SVG), de Colin M. L. Burnett, obtido das páginas originais no Wikimedia Commons (`File:Chess_klt45.svg` e as outras 11). O autor o oferece sob GFDL, **BSD de 3 cláusulas** e GPL. Usamos a BSD, compatível com um repositório público.
+- Os arquivos ficam em `ui/src/assets/pieces/`, com o texto da licença e o crédito ao lado, e o README cita os dois. Nada é baixado ao rodar o app e não há dependência npm.
+- A BSD exige o aviso também nos pacotes distribuídos. Por isso Configurações ganha, no fim, "Créditos e licenças", com o texto completo. É o único texto novo dessa tela.
+
+### 2.7 Problemas do pacote e decisões
 
 Verificados no código do pacote e do app.
 
@@ -70,7 +82,7 @@ Verificados no código do pacote e do app.
 | Data | `new Date("AAAA-MM-DD")` é UTC e volta um dia no Brasil; o pacote omite o ano | formatar os números de `AAAA.MM.DD` sem fuso, com o ano. Data incompleta ("????.??.??") é omitida |
 | Ritmo | o pacote só entende base e incremento | "600" → "Rápida 10 min"; "180+2" → "Blitz 3\|2"; "30" → "Bullet 30 s"; "1/86400" → "Diária 1 dia"; "-", "?" ou ausente → omitido; outro formato → texto original |
 | Relógio | o pacote arredonda, usa a base como relógio inicial sempre e marca alguém "na vez" após o fim | truncar segundos; relógio inicial só com base conhecida; sem relógio nos lances, não mostrar; sem destaque no último lance |
-| Peças | tanto o app atual quanto o pacote usam Unicode: **não existe conjunto SVG no app**. No Windows, ♟ pode virar emoji | usar os símbolos cheios do pacote, com `U+FE0E` e `Segoe UI Symbol`. Sem opção para trocar o conjunto |
+| Peças | tanto o app atual quanto o pacote usam Unicode. No Windows, ♟ pode virar emoji | usar as peças desenhadas da seção 2.6. Sem opção para trocar o conjunto |
 | Tipos do React 19 | `Icon.tsx` usa o `JSX` global e não compila (único erro do pacote no `tsc`) | usar `ReactNode` |
 | Container queries | exigem Chromium 105 ou Safari 16 | aceitar. O WebView2 se atualiza sozinho; no Linux, conferir no AppImage |
 | Altura | `.app-shell` tem `100vh`; com o aviso, a tela estoura, e o `body` não rola | conteúdo em coluna flexível, e a Revisão ocupa o que sobra |
@@ -83,7 +95,7 @@ Verificados no código do pacote e do app.
 | Botões nos extremos | desabilitar o botão focado pode perder o foco do teclado | `aria-disabled`, sem ação |
 | Copiar PGN | a falha é ignorada | mostrar o erro |
 | Erros | `String(e)` mostra "Error: …" | manter `errorMessage` |
-| Lance ao abrir | o pacote abre na posição final; o app, na inicial | manter a inicial, salvo decisão do usuário |
+| Lance ao abrir | o pacote abre na posição final; o app, na inicial | posição inicial, por decisão do usuário |
 | Fonte Inter | não vem com o pacote | não incluir; vale a fonte do sistema |
 
 ## 3. Não-requisitos
@@ -109,7 +121,8 @@ Verificados no código do pacote e do app.
 9. A 1200x800 e a 900x640, com e sem o aviso de atualização, o tabuleiro continua quadrado e todos os controles são alcançáveis.
 10. Tudo da seção 2.4 funciona como antes, e a atualização continua funcionando a partir da Revisão.
 11. "Erro grave" não aparece na interface. Nenhum código de Brilhante existe.
-12. `cargo test --workspace`, `npm test`, `npm run build` e o CI passam.
+12. As peças são as desenhadas em todas as telas, e a licença aparece no repositório e no app.
+13. `cargo test --workspace`, `npm test`, `npm run build` e o CI passam.
 
 ## 5. Contrato
 
@@ -176,7 +189,7 @@ function useAnalysis(gameId: number): {
 };
 ```
 
-- **Funções puras** em `lib/`, com as regras da seção 2.6: posição e capturas até o lance N, e formatação de avaliação, relógio, data e ritmo.
+- **Funções puras** em `lib/`, com as regras da seção 2.7: posição e capturas até o lance N, e formatação de avaliação, relógio, data e ritmo.
 - **Formatos:** `+0.26`, `−2.40`, `0.00`, `M3`, `−M2`, `Mate`; precisão `88,4%`. A barra e o gráfico limitam a escala a ±5 peões, com a barra entre 5% e 95%; mate preenche tudo.
 - **Tokens:** `styles/tokens.css` é a fonte das cores; o TypeScript usa `var(--…)` em vez de repetir valores.
 - **Estáveis para testes:** `data-square`, `best-move-arrow` e `eval-point-<n>`, em que `n` passa a ser o meio-lance (0 = posição inicial).
@@ -184,7 +197,7 @@ function useAnalysis(gameId: number): {
 ## 6. Plano de testes
 
 - **Core** (`tests/service.rs`, `tests/book.rs`), com motor falso e banco em memória: sinal após lance de cada lado; mate em N e mate no tabuleiro para os dois vencedores; roque, promoção e xeque em `best_san`; `best_uci` vazio; abertura, transposição e ausência; `user_color` com maiúsculas, vazio e ausente; PGN idêntico; análise parcial com campos nulos; análise já salva lida sem motor.
-- **Funções puras da UI:** cada linha de data, ritmo, relógio, avaliação e material da seção 2.6, inclusive en passant, promoção e início pelas pretas.
+- **Funções puras da UI:** cada linha de data, ritmo, relógio, avaliação e material da seção 2.7, inclusive en passant, promoção e início pelas pretas.
 - **Telas**, com `api/tauri` simulado: Revisão analisada, não analisada e sem lances; teclado; seta; cópia com sucesso e falha; navegação; análise que sobrevive à troca de tela. Os testes atuais de Partidas, Configurações e aviso continuam passando sem mudar o que verificam.
 - **Testes que mudam:** "Erro grave" vira "Capivara", o relógio sai da lista de lances para as barras, e `eval-point-<n>` muda de índice.
 - **Fora do alcance do jsdom**, a conferir no app: tamanho do tabuleiro, janela mínima, aviso visível, peças, clipboard e contraste.
