@@ -1,0 +1,69 @@
+/* Chess Review: design tokens, fonte única das cores e medidas.
+   O TypeScript usa var(--…) em vez de repetir valores. */
+:root {
+  /* Superfícies */
+  --color-bg: #161512;            /* fundo principal (carvão quente) */
+  --color-bg-sunken: #1c1b18;     /* sidebar, painel lateral, inputs */
+  --color-surface: #262522;       /* cards, painéis */
+  --color-surface-raised: #2e2d29;/* cabeçalho de tabela, hover */
+  --color-surface-active: #45433e;/* célula/lance ativo */
+  --color-border: #3a3834;
+  --color-border-subtle: #2e2d29;
+
+  /* Texto */
+  --color-text: #e8e6e1;
+  --color-text-muted: #a09e99;    /* 6.4:1 sobre surface */
+  --color-text-subtle: #918f8a;   /* 4.7:1 sobre surface */
+  --color-text-on-accent: #161512;
+  --color-text-danger: #e57370;   /* vermelho legível sobre surface */
+
+  /* Marca / ação */
+  --color-accent: #81b64c;
+  --color-accent-hover: #93c45e;
+
+  /* Tabuleiro */
+  --board-light: #ebecd0;
+  --board-dark: #779556;
+  --board-light-highlight: #f5f682;
+  --board-dark-highlight: #b9ca43;
+
+  /* Avaliação */
+  --eval-white: #e8e6e1;
+  --eval-black: #403e3a;
+  --eval-chart-bg: #262522;
+  --eval-chart-below: #4a4843;
+
+  /* Classificação de lances */
+  --move-best: #81b64c;
+  --move-excellent: #81b64c;
+  --move-good: #95b776;
+  --move-book: #a88865;
+  --move-inaccuracy: #f7c631;
+  --move-mistake: #e58f2a;
+  --move-blunder: #ca3431;
+
+  /* Espaçamento (base 4) */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+
+  /* Tipografia */
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --text-xs: 11px; --text-sm: 12px; --text-md: 13px; --text-base: 14px;
+  --text-lg: 15px; --text-xl: 17px; --text-2xl: 22px; --text-3xl: 32px;
+  --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600; --weight-bold: 700;
+  --tracking-caps: 0.05em;
+
+  /* Bordas e sombras */
+  --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-full: 999px;
+  --shadow-board: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-badge: 0 2px 6px rgba(0, 0, 0, 0.5);
+
+  /* Layout */
+  --sidebar-width: 72px;
+  --review-panel-width: 400px;   /* faixa 380–420 */
+  --player-bar-height: 44px;
+  --eval-bar-width: 28px;
+  --control-height: 40px;
+  --hit-target: 44px;
+  --transition-fast: 120ms ease;
+}

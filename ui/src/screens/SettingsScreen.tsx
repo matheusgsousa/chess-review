@@ -8,7 +8,7 @@ import {
   type EngineStatusDto,
 } from "../api/tauri";
 import { UpdateSettings } from "../components/UpdateSettings";
-import { errorMessage } from "../utils/format";
+import { errorMessage } from "../lib/format";
 
 interface SettingsScreenProps {
   onUpdateFound?: (update: AvailableUpdate) => void;
@@ -119,27 +119,27 @@ export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
   }
 
   if (loading) {
-    return <p className="muted">Carregando configurações...</p>;
+    return <p className="empty-state muted">Carregando configurações...</p>;
   }
 
   const isAutoMode = stockfishPath.trim() === "";
 
   return (
-    <section className="screen">
-      <h2>Configurações</h2>
+    <section className="page page--narrow scroll">
+      <h1 className="page__title">Configurações</h1>
 
       {error && (
-        <div role="alert" className="banner banner-error">
+        <div role="alert" className="banner banner--error">
           {error}
         </div>
       )}
       {status && (
-        <div role="status" className="banner banner-info">
+        <div role="status" className="banner banner--info">
           {status}
         </div>
       )}
 
-      <form className="card settings-form" onSubmit={handleSubmit} noValidate>
+      <form className="card card--stack" onSubmit={handleSubmit} noValidate>
         <div className="field">
           <label htmlFor="stockfish-path">Caminho do Stockfish</label>
           <p className="muted">
@@ -182,7 +182,7 @@ export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
           {probeResult && (
             <div
               className={
-                probeResult.found ? "banner banner-info" : "banner banner-error"
+                probeResult.found ? "banner banner--info" : "banner banner--error"
               }
             >
               {probeResult.found ? (
@@ -253,7 +253,7 @@ export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
         </div>
 
         <div className="form-actions">
-          <button type="submit" className="btn btn-primary" disabled={saving}>
+          <button type="submit" className="btn btn--primary" disabled={saving}>
             {saving ? "Salvando..." : "Salvar configurações"}
           </button>
         </div>

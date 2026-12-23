@@ -1,52 +1,9 @@
-:root {
-  color-scheme: dark;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: #0f172a;
-  color: #e2e8f0;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-}
-
-.app-shell {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  border-bottom: 1px solid #1e293b;
-  background: #020617;
-}
-
-.app-title {
-  margin: 0;
-  font-size: 1.125rem;
-}
-
-.app-nav,
+/* Revisão anterior: sai com a tela nova. */
 .toolbar-actions,
-.form-actions,
 .nav-controls {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-
-.app-main {
-  padding: 20px;
-  max-width: 1120px;
-  width: 100%;
-  margin: 0 auto;
 }
 
 .screen {
@@ -63,92 +20,6 @@ body {
   gap: 12px;
 }
 
-.btn {
-  padding: 8px 14px;
-  border-radius: 6px;
-  border: 1px solid #334155;
-  background: #1e293b;
-  color: #e2e8f0;
-  cursor: pointer;
-  font-size: 0.9rem;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: #0284c7;
-  border-color: #0284c7;
-  color: #fff;
-}
-
-.btn-danger {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #fff;
-}
-
-.card {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  padding: 16px;
-}
-
-.banner {
-  padding: 10px 14px;
-  border-radius: 6px;
-  font-size: 0.9rem;
-}
-
-.banner-error {
-  background: #450a0a;
-  border: 1px solid #991b1b;
-  color: #fecaca;
-}
-
-.banner-info {
-  background: #0c4a6e;
-  border: 1px solid #0369a1;
-  color: #bae6fd;
-}
-
-.banner-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.update-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 20px 0;
-  max-width: 1120px;
-  width: 100%;
-  margin: 0 auto;
-}
-
-.update-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.update-settings h3,
-.update-settings p {
-  margin: 0;
-}
-
-.muted {
-  color: #94a3b8;
-  font-size: 0.9rem;
-}
-
-.game-list,
 .move-list {
   list-style: none;
   margin: 0;
@@ -156,72 +27,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.game-row {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  border-radius: 8px;
-  border: 1px solid #334155;
-  background: #1e293b;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.game-row:hover {
-  border-color: #38bdf8;
-}
-
-.game-players,
-.game-meta {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #334155;
-  font-size: 0.8rem;
-}
-
-.badge-ok {
-  background: #14532d;
-  color: #bbf7d0;
-}
-
-.badge-pending {
-  background: #422006;
-  color: #fde68a;
-}
-
-.import-form,
-.settings-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.field input,
-textarea {
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid #334155;
-  background: #0f172a;
-  color: #e2e8f0;
-  font-family: inherit;
 }
 
 .review-layout {
@@ -379,21 +184,33 @@ textarea {
 .class-book {
   color: #cbd5e1;
 }
+
 .class-best {
   color: #4ade80;
 }
+
 .class-excellent {
   color: #86efac;
 }
+
 .class-good {
   color: #93c5fd;
 }
+
 .class-inaccuracy {
   color: #fde047;
 }
+
 .class-mistake {
   color: #fb923c;
 }
+
 .class-blunder {
   color: #f87171;
+}
+
+.screen {
+  height: 100%;
+  overflow: auto;
+  padding: 20px;
 }

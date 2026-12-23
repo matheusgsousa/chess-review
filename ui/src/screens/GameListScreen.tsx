@@ -8,7 +8,8 @@ import {
   syncGames,
   type GameRow,
 } from "../api/tauri";
-import { errorMessage } from "../utils/format";
+import { Icon } from "../components/ui/Icon";
+import { errorMessage } from "../lib/format";
 
 interface GameListScreenProps {
   onSelectGame: (gameId: number) => void;
@@ -116,16 +117,17 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
   }
 
   return (
-    <section className="screen">
-      <div className="toolbar">
-        <h2>Partidas</h2>
-        <div className="toolbar-actions">
+    <section className="page scroll">
+      <header className="page__header">
+        <h1 className="page__title">Partidas</h1>
+        <div className="page__actions">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn--primary"
             onClick={() => void handleSync(false)}
             disabled={syncing}
           >
+            <Icon name="sync" size={16} />
             {syncing ? "Sincronizando..." : "Sincronizar"}
           </button>
           <button
@@ -136,24 +138,25 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
               setError(null);
             }}
           >
+            <Icon name="import" size={16} />
             Importar PGN
           </button>
         </div>
-      </div>
+      </header>
 
       {error && (
-        <div role="alert" className="banner banner-error">
+        <div role="alert" className="banner banner--error">
           {error}
         </div>
       )}
       {status && (
-        <div role="status" className="banner banner-info">
+        <div role="status" className="banner banner--info">
           {status}
         </div>
       )}
 
       {needsUser && (
-        <div className="banner banner-info banner-action">
+        <div className="banner banner--info banner--action">
           <span>
             Informe seu usuário do chess.com em Configurações para sincronizar
             suas partidas.
@@ -165,7 +168,7 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
       )}
 
       {showImport && (
-        <form className="card import-form" onSubmit={handleImportSubmit}>
+        <form className="card card--stack" onSubmit={handleImportSubmit}>
           <label htmlFor="pgn-textarea">Cole o PGN ou escolha um arquivo .pgn</label>
           <div className="form-actions">
             <button
@@ -190,7 +193,7 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
             placeholder="[Event &quot;Live Chess&quot;]..."
           />
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={importing}>
+            <button type="submit" className="btn btn--primary" disabled={importing}>
               {importing ? "Importando..." : "Confirmar importação"}
             </button>
             <button
@@ -205,47 +208,49 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
       )}
 
       {loading ? (
-        <p className="muted">Carregando partidas...</p>
+        <p className="empty-inline">Carregando partidas...</p>
       ) : games.length === 0 ? (
-        <p className="muted">
+        <p className="card empty-inline">
           Nenhuma partida salva ainda. Clique em Sincronizar ou Importar PGN.
         </p>
       ) : (
-        <ul className="game-list">
+        <ul className="card game-list">
           {games.map((g) => (
             <li key={g.id}>
-              <button
-                type="button"
-                className="game-row"
-                onClick={() => onSelectGame(g.id)}
-              >
-                <div className="game-players">
-                  <span>
-                    ⬜ {g.white} {g.white_elo ? `(${g.white_elo})` : ""}
-                  </span>
-                  <span>
-                    ⬛ {g.black} {g.black_elo ? `(${g.black_elo})` : ""}
-                  </span>
-                </div>
-                <div className="game-meta">
-                  <span className="badge">{g.result}</span>
-                  {g.date && <span className="muted">{g.date}</span>}
-                  {g.time_control && (
-                    <span className="muted">{g.time_control}</span>
-                  )}
-                  <span
-                    className={
-                      g.analysed ? "badge badge-ok" : "badge badge-pending"
-                    }
-                  >
-                    {g.analysed ? "Analisada" : "Não analisada"}
-                  </span>
-                </div>
+              <button type="button" className="game-row" onClick={() => onSelectGame(g.id)}>
+                <span className="players">
+                  <GamePlayer side="white" name={g.white} elo={g.white_elo} />
+                  <GamePlayer side="black" name={g.black} elo={g.black_elo} />
+                </span>
+                <span className="game-row__result num">{g.result}</span>
+                <span className="muted">{g.time_control}</span>
+                <span className="muted num">{g.date}</span>
+                <span
+                  className={`status-chip ${g.analysed ? "status-chip--ok" : "status-chip--pending"}`}
+                >
+                  {g.analysed ? "Analisada" : "Não analisada"}
+                </span>
               </button>
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+interface GamePlayerProps {
+  side: "white" | "black";
+  name: string;
+  elo: number | null;
+}
+
+function GamePlayer({ side, name, elo }: GamePlayerProps) {
+  return (
+    <span className="players__row">
+      <span className={`swatch swatch--${side}`} aria-hidden="true" />
+      <span className="players__name">{name}</span>
+      {elo !== null && <span className="players__rating">{elo}</span>}
+    </span>
   );
 }

@@ -6,7 +6,7 @@ import {
   stopAnalyses,
   type AvailableUpdate,
 } from "../api/tauri";
-import { errorMessage } from "../utils/format";
+import { errorMessage } from "../lib/format";
 
 type Phase =
   | { kind: "idle" }
@@ -109,7 +109,7 @@ export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
             <span>Atualização disponível: v{version}</span>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn--primary"
               disabled={phase.kind === "preparing"}
               onClick={() => void handleUpdate(false)}
             >
@@ -127,7 +127,7 @@ export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
             <div className="form-actions">
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn--primary"
                 onClick={() => void handleUpdate(true)}
               >
                 Interromper e atualizar
@@ -161,7 +161,7 @@ export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
             <div className="form-actions">
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn--primary"
                 onClick={() => void handleUpdate(false)}
               >
                 Tentar novamente
@@ -176,12 +176,12 @@ export function UpdateBanner({ update, onBusyChange }: UpdateBannerProps) {
   return (
     <section className="update-banner" aria-label="Atualização do aplicativo">
       <div
-        className={`banner banner-action ${phase.kind === "error" ? "banner-error" : "banner-info"}`}
+        className={`banner banner--action ${phase.kind === "error" ? "banner--error" : "banner--info"}`}
       >
         {renderContent()}
       </div>
       {releasesError && (
-        <div role="alert" className="banner banner-error">
+        <div role="alert" className="banner banner--error">
           {releasesError}
         </div>
       )}

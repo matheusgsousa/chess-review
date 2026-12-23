@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { checkForAppUpdate, getAppInfo, type AvailableUpdate } from "../api/tauri";
-import { errorMessage } from "../utils/format";
+import { errorMessage } from "../lib/format";
 
 interface UpdateSettingsProps {
   onUpdateFound?: (update: AvailableUpdate) => void;
@@ -49,8 +49,8 @@ export function UpdateSettings({ onUpdateFound }: UpdateSettingsProps) {
   }
 
   return (
-    <section className="card update-settings" aria-labelledby="updates-title">
-      <h3 id="updates-title">Atualizações</h3>
+    <section className="card card--stack" aria-labelledby="updates-title">
+      <h2 id="updates-title" className="card__title">Atualizações</h2>
       {version && <p className="muted">Versão atual: v{version}</p>}
       <div className="form-actions">
         <button
@@ -63,12 +63,12 @@ export function UpdateSettings({ onUpdateFound }: UpdateSettingsProps) {
         </button>
       </div>
       {result && (
-        <div role="status" className="banner banner-info">
+        <div role="status" className="banner banner--info">
           {result}
         </div>
       )}
       {error && (
-        <div role="alert" className="banner banner-error">
+        <div role="alert" className="banner banner--error">
           {error}
         </div>
       )}

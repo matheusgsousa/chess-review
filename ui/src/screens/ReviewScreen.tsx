@@ -17,7 +17,7 @@ import {
   formatClock,
   MOVE_CLASS_ICON,
   MOVE_CLASS_LABEL,
-} from "../utils/format";
+} from "../lib/format";
 
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const ARROW_CLASSES: ReadonlySet<MoveClass> = new Set([
@@ -160,7 +160,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
           ← Voltar
         </button>
         {error && (
-          <div role="alert" className="banner banner-error">
+          <div role="alert" className="banner banner--error">
             {error}
           </div>
         )}
@@ -203,7 +203,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
           {!review.analysed && !analysing && (
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn--primary"
               onClick={() => void handleAnalyse()}
             >
               Analisar partida
@@ -212,7 +212,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
           {analysing && (
             <button
               type="button"
-              className="btn btn-danger"
+              className="btn btn--danger"
               onClick={() => void handleCancel()}
             >
               Cancelar análise
@@ -222,13 +222,13 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
       </div>
 
       {error && (
-        <div role="alert" className="banner banner-error">
+        <div role="alert" className="banner banner--error">
           {error}
         </div>
       )}
 
       {analysing && (
-        <div className="banner banner-info" role="status">
+        <div className="banner banner--info" role="status">
           Analisando com Stockfish...{" "}
           {progress ? `${progress.done} / ${progress.total}` : "iniciando"}
         </div>

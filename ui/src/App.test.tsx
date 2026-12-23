@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,41 @@ import * as tauriApi from "./api/tauri";
 import { App } from "./App";
 
 vi.mock("./api/tauri");
+
+const settings: tauriApi.Settings = {
+  stockfish_path: "",
+  depth: 18,
+  threads: 2,
+  hash_mb: 128,
+  chesscom_user: "",
+};
+
+function gameRow(id: number): tauriApi.GameRow {
+  return {
+    id,
+    key: `k${id}`,
+    white: "JogadorA",
+    black: `Oponente${id}`,
+    white_elo: 1500,
+    black_elo: 1490,
+    result: "1-0",
+    date: "2026.12.20",
+    link: null,
+    time_control: "600",
+    analysed: false,
+  };
+}
+
+function reviewOf(id: number): tauriApi.ReviewPayload {
+  const { id: game_id, key: _key, ...game } = gameRow(id);
+  return {
+    ...game,
+    game_id,
+    accuracy_white: null,
+    accuracy_black: null,
+    plies: [],
+  };
+}
 
 describe("App", () => {
   beforeEach(() => {
@@ -28,6 +63,60 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Abrir Configurações" }));
 
     expect(await screen.findByLabelText(/Usuário do chess\.com/i)).toBeInTheDocument();
+  });
+
+  describe("barra lateral", () => {
+    const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
+    const item = (name: string) => within(nav()).getByRole("button", { name });
+
+    beforeEach(() => {
+      vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+    });
+
+    it("abre em Partidas e leva às três telas, sem Dashboard", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+      expect(within(nav()).getAllByRole("button")).toHaveLength(3);
+      expect(item("Partidas")).toHaveAttribute("aria-current", "page");
+
+      await user.click(item("Configurações"));
+      expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
+      expect(item("Configurações")).toHaveAttribute("aria-current", "page");
+      expect(item("Partidas")).not.toHaveAttribute("aria-current");
+    });
+
+    it("sem partida revisada, a Revisão leva de volta a Partidas", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(item("Revisão"));
+      expect(screen.getByText("Nenhuma partida selecionada")).toBeInTheDocument();
+      expect(tauriApi.getReview).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Ver partidas" }));
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+    });
+
+    it("a Revisão abre a última partida revisada", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(item("Partidas"));
+      await user.click(await screen.findByRole("button", { name: /Oponente8/ }));
+      await screen.findAllByText(/Oponente8/);
+      await user.click(item("Configurações"));
+      await user.click(item("Revisão"));
+
+      expect((await screen.findAllByText(/Oponente8/)).length).toBeGreaterThan(0);
+      expect(tauriApi.getReview).toHaveBeenLastCalledWith(8);
+    });
   });
 
   describe("análises bloqueadas por uma atualização que a tela perdeu ao recarregar", () => {
