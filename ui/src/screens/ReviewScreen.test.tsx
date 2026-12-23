@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
+import { AnalysisProvider } from "../lib/analysis";
 import { ReviewScreen } from "./ReviewScreen";
 
 vi.mock("../api/tauri");
@@ -96,7 +97,7 @@ describe("ReviewScreen", () => {
     const user = userEvent.setup();
     vi.mocked(tauriApi.getReview).mockResolvedValueOnce(analysedPayload);
 
-    render(<ReviewScreen gameId={1} onBack={() => {}} />);
+    render(<ReviewScreen gameId={1} onBack={() => {}} />, { wrapper: AnalysisProvider });
 
     await waitFor(() => {
       expect(screen.getByText(/88[.,]4%/)).toBeInTheDocument();
@@ -144,7 +145,7 @@ describe("ReviewScreen", () => {
     );
     vi.mocked(tauriApi.cancelAnalysis).mockResolvedValueOnce();
 
-    render(<ReviewScreen gameId={1} onBack={() => {}} />);
+    render(<ReviewScreen gameId={1} onBack={() => {}} />, { wrapper: AnalysisProvider });
 
     const btn = await screen.findByRole("button", { name: "Analisar partida" });
     await user.click(btn);

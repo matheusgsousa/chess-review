@@ -3,6 +3,7 @@ import { allowAnalyses, checkForAppUpdate, type AvailableUpdate } from "./api/ta
 import { AppShell } from "./components/layout/AppShell";
 import type { Page } from "./components/layout/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { AnalysisProvider } from "./lib/analysis";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -52,45 +53,47 @@ export function App() {
   }, [handleUpdateFound]);
 
   return (
-    <AppShell
-      page={page}
-      onNavigate={setPage}
-      notice={
-        update && (
-          <UpdateBanner
-            key={update.version}
-            update={update}
-            onBusyChange={handleUpdatingChange}
+    <AnalysisProvider>
+      <AppShell
+        page={page}
+        onNavigate={setPage}
+        notice={
+          update && (
+            <UpdateBanner
+              key={update.version}
+              update={update}
+              onBusyChange={handleUpdatingChange}
+            />
+          )
+        }
+      >
+        {page === "games" && (
+          <GameListScreen
+            onSelectGame={(gameId) => {
+              setReviewedId(gameId);
+              setPage("review");
+            }}
+            onOpenSettings={() => setPage("settings")}
           />
-        )
-      }
-    >
-      {page === "games" && (
-        <GameListScreen
-          onSelectGame={(gameId) => {
-            setReviewedId(gameId);
-            setPage("review");
-          }}
-          onOpenSettings={() => setPage("settings")}
-        />
-      )}
-      {page === "review" &&
-        (reviewedId === null ? (
-          <div className="empty-state">
-            <h1>Nenhuma partida selecionada</h1>
-            <p>Escolha uma partida para revisar.</p>
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => setPage("games")}
-            >
-              Ver partidas
-            </button>
-          </div>
-        ) : (
-          <ReviewScreen gameId={reviewedId} onBack={() => setPage("games")} />
-        ))}
-      {page === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
-    </AppShell>
+        )}
+        {page === "review" &&
+          (reviewedId === null ? (
+            <div className="empty-state">
+              <h1>Nenhuma partida selecionada</h1>
+              <p>Escolha uma partida para revisar.</p>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => setPage("games")}
+              >
+                Ver partidas
+              </button>
+            </div>
+          ) : (
+            <ReviewScreen gameId={reviewedId} onBack={() => setPage("games")} />
+          ))}
+        {page === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
+      </AppShell>
+    </AnalysisProvider>
   );
 }

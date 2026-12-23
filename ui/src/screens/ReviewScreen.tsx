@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  analyseGame,
-  cancelAnalysis,
   getReview,
   getSettings,
-  onAnalysisProgress,
-  type AnalysisProgress,
   type MoveClass,
   type ReviewPayload,
 } from "../api/tauri";
 import { ChessBoard } from "../components/ChessBoard";
 import { EvalBar } from "../components/EvalBar";
 import { EvalChart } from "../components/EvalChart";
+import { useAnalysis } from "../lib/analysis";
 import {
   errorMessage,
   formatClock,
@@ -40,8 +37,10 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
   const [plyIndex, setPlyIndex] = useState(-1);
   const [orientation, setOrientation] = useState<"white" | "black">("white");
 
-  const [analysing, setAnalysing] = useState(false);
-  const [progress, setProgress] = useState<AnalysisProgress | null>(null);
+  const { run, start, cancel } = useAnalysis(gameId);
+  const analysing = run?.status === "running";
+  const progress = run?.status === "running" ? run.progress : null;
+  const shownError = error ?? (run?.status === "failed" ? run.message : null);
 
   useEffect(() => {
     let active = true;
@@ -74,19 +73,26 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
     };
   }, [gameId]);
 
+  // A análise terminou com a tela aberta: busca o resultado e mantém o lance escolhido.
+  const wasAnalysing = useRef(analysing);
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void onAnalysisProgress((p) => {
-      if (p.game_id === gameId) {
-        setProgress(p);
+    const finished = wasAnalysing.current && !run;
+    wasAnalysing.current = analysing;
+    if (!finished) return;
+    let active = true;
+    async function reload() {
+      try {
+        const data = await getReview(gameId);
+        if (active) setReview(data);
+      } catch (err) {
+        if (active) setError(`Erro ao carregar partida: ${errorMessage(err)}`);
       }
-    }).then((fn) => {
-      unlisten = fn;
-    });
+    }
+    void reload();
     return () => {
-      unlisten?.();
+      active = false;
     };
-  }, [gameId]);
+  }, [gameId, analysing, run]);
 
   const maxIndex = review ? review.plies.length - 1 : -1;
 
@@ -127,23 +133,14 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [goFirst, goLast, goNext, goPrev]);
 
-  async function handleAnalyse() {
-    setAnalysing(true);
+  function handleAnalyse() {
     setError(null);
-    setProgress(null);
-    try {
-      const updated = await analyseGame(gameId);
-      setReview(updated);
-    } catch (err) {
-      setError(`Não foi possível concluir a análise: ${errorMessage(err)}`);
-    } finally {
-      setAnalysing(false);
-    }
+    start();
   }
 
   async function handleCancel() {
     try {
-      await cancelAnalysis(gameId);
+      await cancel();
     } catch (err) {
       setError(`Erro ao cancelar análise: ${errorMessage(err)}`);
     }
@@ -204,7 +201,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
             <button
               type="button"
               className="btn btn--primary"
-              onClick={() => void handleAnalyse()}
+              onClick={handleAnalyse}
             >
               Analisar partida
             </button>
@@ -221,9 +218,9 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
         </div>
       </div>
 
-      {error && (
+      {shownError && (
         <div role="alert" className="banner banner--error">
-          {error}
+          {shownError}
         </div>
       )}
 
