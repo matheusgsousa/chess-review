@@ -37,6 +37,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
     );
   }
 
+  const title = data.opening?.name ?? `${data.white} vs ${data.black}`;
   const evaluation = position.ply ? position.ply.eval_after : data.initial_eval;
   const clocks = clocksAt(data.plies, ply, initialClockMs(data.time_control));
   // Depois do último lance a partida acabou: ninguém está na vez.
@@ -71,8 +72,8 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
       <aside className="review-panel" aria-label="Painel de análise">
         <header className="review-panel__header">
           <div className="review-panel__eyebrow">Revisão da partida</div>
-          <h1 className="review-panel__title">
-            {data.opening?.name ?? `${data.white} vs ${data.black}`}
+          <h1 className="review-panel__title" title={title}>
+            {title}
           </h1>
           <div className="review-panel__meta">
             {[formatTimeControl(data.time_control), formatDate(data.date), data.result]
