@@ -735,3 +735,19 @@ fn list_games_computes_summaries_analysis_status_and_user_result() {
         } if accuracy_white > 0.0 && accuracy_black > 0.0
     ));
 }
+
+#[test]
+fn get_review_returns_initial_fen_for_custom_setup_without_moves() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1";
+    svc.import_pgn(&format!(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[FEN \"{fen}\"]\n\n*\n"
+    ))
+    .unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let rev = svc.get_review(id).unwrap();
+    assert_eq!(rev.initial_fen, fen);
+    assert!(rev.plies.is_empty());
+}

@@ -304,6 +304,7 @@ describe("GameListScreen", () => {
       accuracy_white: 88,
       accuracy_black: 82,
       initial_eval: null,
+      initial_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
       plies: [],
       pgn: "",
     });

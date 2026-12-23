@@ -65,7 +65,12 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
         {playerBar(flipped ? "White" : "Black")}
         <div className="review-stage__board-row">
           <EvalBar value={evaluation} flipped={flipped} />
-          <Board fen={position.fen} ply={position.ply} flipped={flipped} />
+          <Board
+            fen={position.fen}
+            ply={position.ply}
+            flipped={flipped}
+            gameEndResult={ply === review.total ? data.result : null}
+          />
         </div>
         {playerBar(flipped ? "Black" : "White")}
       </div>

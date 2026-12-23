@@ -161,6 +161,7 @@ pub struct ReviewPayload {
     pub accuracy_black: Option<f32>,
     /// Avaliação da posição inicial; `None` se a partida não foi analisada.
     pub initial_eval: Option<PositionEval>,
+    pub initial_fen: String,
     pub plies: Vec<PlyData>,
     /// PGN salvo, sem alteração.
     pub pgn: String,
@@ -440,6 +441,7 @@ impl<'a> AppService<'a> {
             accuracy_white,
             accuracy_black,
             initial_eval: position_evals[0],
+            initial_fen: game.initial_fen.clone(),
             plies,
             pgn,
         })

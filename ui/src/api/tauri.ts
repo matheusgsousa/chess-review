@@ -124,6 +124,7 @@ export interface ReviewPayload {
   accuracy_black: number | null;
   /** null se a partida não foi analisada. */
   initial_eval: PositionEval | null;
+  initial_fen: string;
   plies: PlyData[];
   /** PGN salvo, sem alteração. */
   pgn: string;

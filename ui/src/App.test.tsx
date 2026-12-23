@@ -47,6 +47,7 @@ function reviewOf(id: number): tauriApi.ReviewPayload {
     link: null,
     analysed: false,
     initial_eval: null,
+    initial_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     pgn: "",
     accuracy_white: null,
     accuracy_black: null,

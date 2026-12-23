@@ -33,7 +33,7 @@
 
 7. [x] **Sincronização acima das telas:** `lib/sync.tsx`, progresso, cancelar, histórico com confirmação, avisos de puladas e de interrupção, automática só ao abrir e ao mudar o usuário. Testes: `App.test.tsx`, `GameListScreen.test.tsx`.
 8. [x] **Tabela e filtros:** `lib/games.ts`, `Segmented`, `GamesFilters`, `GamesTable`, "Mostrar mais", contadores e estado preservado. "Analisar" na linha usa o `useAnalysis` atual. Remover o CSS de `.game-list` e `.game-row`. Testes: `lib/games.test.ts`, `GameListScreen.test.tsx`, `App.test.tsx`.
-9. [ ] **Revisão:** posição inicial vinda de `initial_fen` e rótulo do tabuleiro no fim da partida. Testes: `lib/chess.test.ts`, `ReviewScreen.test.tsx`.
+9. [x] **Revisão:** posição inicial vinda de `initial_fen` e rótulo do tabuleiro no fim da partida. Testes: `lib/chess.test.ts`, `ReviewScreen.test.tsx`.
 
 **Fechamento da A:** QA, Docs Agent (CHANGELOG em "Não publicado", README), Ops (migration com cópia de um banco da `0.3.0`), Reviewer e merge. Sem tag.
 

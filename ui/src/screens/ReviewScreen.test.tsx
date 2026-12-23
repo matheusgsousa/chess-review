@@ -24,6 +24,7 @@ const analysedPayload: tauriApi.ReviewPayload = {
   accuracy_white: 88.4,
   accuracy_black: 74.2,
   initial_eval: { kind: "cp", cp: 30 },
+  initial_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
   pgn: '[White "JogadorA"]\n\n1. e4 e5 2. Qh5 1-0\n',
   plies: [
     {
@@ -130,10 +131,14 @@ describe("Revisão: tabuleiro e jogadores", () => {
 
   it("descreve o lance e mostra a classe na casa de destino", async () => {
     await openReview(analysedPayload);
-    await userEvent.keyboard("{End}");
-
+    await userEvent.keyboard("{ArrowRight}");
     expect(board()).toHaveAccessibleName(
-      "Tabuleiro: 2. Qh5 das brancas, Capivara. Pretas jogam.",
+      "Tabuleiro: 1. e4 das brancas, Livro. Pretas jogam.",
+    );
+
+    await userEvent.keyboard("{End}");
+    expect(board()).toHaveAccessibleName(
+      "Tabuleiro: 2. Qh5 das brancas, Capivara. Fim da partida, 1-0.",
     );
     expect(board().querySelector('[data-square="h5"]')).toHaveTextContent("??");
     expect(evalBar()).toHaveAccessibleName("Avaliação −2.40");
@@ -205,6 +210,26 @@ describe("Revisão: tabuleiro e jogadores", () => {
 
     expect(board().querySelectorAll("[data-square] img")).toHaveLength(32);
     expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+    expect(board()).toHaveAccessibleName("Tabuleiro: posição inicial. Fim da partida, 1-0.");
+  });
+
+  it("usa initial_fen em partida montada sem lances e informa fim dos lances quando resultado é *", async () => {
+    await openReview({
+      ...unanalysedPayload,
+      result: "*",
+      initial_fen: "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1",
+      plies: [],
+    });
+
+    expect(board().querySelectorAll("[data-square] img")).toHaveLength(3);
+    expect(board()).toHaveAccessibleName("Tabuleiro: posição inicial. Fim dos lances.");
+  });
+
+  it("no fim da partida após o último lance, mostra o resultado no rótulo do tabuleiro", async () => {
+    await openReview(analysedPayload);
+    await userEvent.keyboard("{End}");
+
+    expect(board()).toHaveAccessibleName("Tabuleiro: 2. Qh5 das brancas, Capivara. Fim da partida, 1-0.");
   });
 });
 

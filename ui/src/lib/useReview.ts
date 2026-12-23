@@ -78,7 +78,10 @@ export function useReview(gameId: number) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [moves]);
 
-  const position = useMemo(() => positionAt(data?.plies ?? [], ply), [data, ply]);
+  const position = useMemo(
+    () => positionAt(data?.plies ?? [], ply, data?.initial_fen),
+    [data, ply],
+  );
 
   return {
     data,
