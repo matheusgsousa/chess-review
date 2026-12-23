@@ -654,6 +654,12 @@ input[type="file"]::file-selector-button {
   gap: 3px;
 }
 
+.players > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .players__link {
   display: flex;
   align-items: center;
@@ -731,7 +737,7 @@ input[type="file"]::file-selector-button {
 }
 
 .batch-bar--stopped {
-  border-color: var(--color-danger);
+  border-color: var(--color-text-danger);
 }
 
 .batch-bar__info {
@@ -749,7 +755,26 @@ input[type="file"]::file-selector-button {
 
 .batch-bar__failures {
   font-size: var(--text-sm);
-  color: var(--color-danger);
+  color: var(--color-text-danger);
+}
+
+@media (max-width: 1020px) {
+  .page {
+    padding: var(--space-4);
+  }
+
+  .data-table--games thead th,
+  .data-table--games tbody td {
+    padding: 8px var(--space-2);
+    font-size: var(--text-md);
+  }
+
+  .row-status-partial,
+  .row-status-active {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
 }
 
 .batch-bar__actions {
