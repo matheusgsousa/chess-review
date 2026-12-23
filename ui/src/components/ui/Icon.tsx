@@ -28,6 +28,17 @@ const PATHS = {
       <path d="M21 4v5h-5M3 20v-5h5" />
     </>
   ),
+  first: <path d="M6 5v14M18 6l-7 6 7 6" />,
+  previous: <path d="M15 6l-6 6 6 6" />,
+  next: <path d="M9 6l6 6-6 6" />,
+  last: <path d="M18 5v14M6 6l7 6-7 6" />,
+  flip: <path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3" />,
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V5a2 2 0 0 1 2-2h8" />
+    </>
+  ),
   import: <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />,
 } satisfies Record<string, ReactNode>;
 

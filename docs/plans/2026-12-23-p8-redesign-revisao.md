@@ -25,7 +25,7 @@
 5. [x] **Casca:** `AppShell`, `Sidebar`, `Icon`, tokens e CSS base; aviso de atualização na coluna de conteúdo; Partidas e Configurações com as classes novas e rolagem interna; estado vazio da Revisão. A tela de Revisão atual continua funcionando dentro da casca. Testes: `App.test.tsx`, mais os atuais de Partidas, Configurações e aviso.
 6. [x] **Análise que sobrevive à navegação:** `useAnalysis` acima das telas, ligado à Revisão atual. Casos: sair e voltar, não iniciar duas vezes, concluir fora da tela, falhar e cancelar. Teste: `App.test.tsx`.
 7. [x] **Revisão, tabuleiro:** tipos em `api/tauri.ts`; peças Cburnett em SVG, com licença, crédito no README e em Configurações; tabuleiro que escala, com selo e seta; barra de avaliação; barras dos jogadores com material e relógio; orientação e "você"; abre na posição inicial. Testes: `lib/chess.test.ts`, `lib/format.test.ts` e `ReviewScreen.test.tsx`.
-8. [ ] **Revisão, painel:** cabeçalho, cartão do lance com "Capivara", tabela, gráfico ou bloco de análise, controles, teclado e copiar PGN. Remover `styles.css` e os componentes antigos sem uso. Teste: `ReviewScreen.test.tsx`.
+8. [x] **Revisão, painel:** cabeçalho, cartão do lance com "Capivara", tabela, gráfico ou bloco de análise, controles, teclado e copiar PGN. Remover `styles.css` e os componentes antigos sem uso. Teste: `ReviewScreen.test.tsx`.
 
 ### Versão
 
