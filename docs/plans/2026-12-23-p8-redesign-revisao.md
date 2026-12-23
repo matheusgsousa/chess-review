@@ -29,7 +29,7 @@
 
 ### Versão
 
-9. [ ] **`0.3.0`:** os cinco manifestos, `Cargo.lock`, `src-tauri/Cargo.lock` e `ui/package-lock.json`, só nas linhas de versão. O teste de versões já existe em `crates/core/tests/updater.rs`.
+9. [x] **`0.3.0`:** os cinco manifestos, `Cargo.lock`, `src-tauri/Cargo.lock` e `ui/package-lock.json`, só nas linhas de versão. O teste de versões já existe em `crates/core/tests/updater.rs`.
 
 ## Verificação final
 

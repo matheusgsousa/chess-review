@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+Visual novo e Revisão redesenhada. As partidas já analisadas abrem completas, sem nova análise.
+
+- feat(ui): o app ocupa a janela inteira, com barra lateral (Partidas, Revisão e Configurações). **Revisão** reabre a última partida vista.
+- feat(ui): tabuleiro do maior tamanho que couber, com peças desenhadas, coordenadas, último lance destacado e o símbolo da classe na casa de destino. Do lado, a barra de avaliação acompanha a inversão.
+- feat(ui): barras dos jogadores com rating, "você", peças capturadas, vantagem de material e relógio. Nas suas partidas de pretas, o tabuleiro abre invertido.
+- feat(ui): painel com abertura, ritmo e data, cartão do lance ("Melhor era Nf3"), tabela em duas colunas e gráfico com marcas nos erros.
+- feat(ui): botão para copiar o PGN e tecla **F** para inverter o tabuleiro.
+- feat(ui): a análise continua ao trocar de tela, com o progresso e o cancelamento à espera na volta.
+- feat(ui): "Erro grave" passa a se chamar **"Capivara"**.
+- feat(core): a revisão traz a avaliação do ponto de vista das brancas, o melhor lance em notação de xadrez, a abertura, a cor do usuário e o PGN salvo. O banco não muda.
+- chore(ui): peças Cburnett, de Colin M.L. Burnett, sob licença BSD de 3 cláusulas, com o texto em **Configurações → Créditos e licenças**.
+
 ## 0.2.1
 
 Versão sem mudanças no uso do app. Serve para provar a atualização pelo botão a partir da `0.2.0`.
