@@ -333,3 +333,5 @@ As regras do aviso, dos dois banners e da tela de erro têm testes automáticos,
 - `release-assets.sh prepare` falha se o ID da chave de um `.sig` for diferente do ID da `pubkey`, porque o Tauri só emite um aviso nesse caso. O comando novo `is-latest <tag> <mais recente>` diz se a versão deve virar a mais recente.
 - `release.yml`: recusa versão já publicada, compila a tag informada no disparo manual, roda uma publicação por vez, confere o SHA-256 do Stockfish e fixa por SHA as actions de terceiros. O limite do job do Linux é de 60 minutos.
 - README: cópia da chave de assinatura e contenção de uma versão com defeito.
+
+O encerramento da P7 foge da regra de conclusão da seção 4: o critério 8 foi provado só no Windows instalado, e os itens listados como não verificados seguem abertos.

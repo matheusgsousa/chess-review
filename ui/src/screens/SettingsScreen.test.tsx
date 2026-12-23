@@ -11,6 +11,22 @@ describe("SettingsScreen", () => {
     vi.resetAllMocks();
   });
 
+  it("mostra a licença das peças", async () => {
+    vi.mocked(tauriApi.getSettings).mockResolvedValue({
+      stockfish_path: "",
+      depth: 18,
+      threads: 2,
+      hash_mb: 128,
+      chesscom_user: "",
+    });
+    render(<SettingsScreen />);
+
+    await userEvent.click(await screen.findByText("Créditos e licenças"));
+
+    expect(screen.getByText(/Copyright © 2006-2007 Colin M\.L\. Burnett/)).toBeVisible();
+    expect(screen.getByText(/Redistributions in binary form must reproduce/)).toBeVisible();
+  });
+
   it("carrega configurações iniciais, valida entradas e salva alterações", async () => {
     const user = userEvent.setup();
     vi.mocked(tauriApi.getSettings).mockResolvedValueOnce({

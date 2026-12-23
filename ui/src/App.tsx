@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allowAnalyses, checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
+import { AppShell } from "./components/layout/AppShell";
+import type { Page } from "./components/layout/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { AnalysisProvider } from "./lib/analysis";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 
-type View =
-  | { kind: "list" }
-  | { kind: "review"; gameId: number }
-  | { kind: "settings" };
-
 export function App() {
-  const [view, setView] = useState<View>({ kind: "list" });
+  const [page, setPage] = useState<Page>("games");
+  /** Última partida aberta nesta sessão, para a Revisão da barra lateral. */
+  const [reviewedId, setReviewedId] = useState<number | null>(null);
   const [update, setUpdate] = useState<AvailableUpdate | null>(null);
 
   const updating = useRef(false);
@@ -53,50 +53,47 @@ export function App() {
   }, [handleUpdateFound]);
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <h1 className="app-title">Chess Review</h1>
-        <nav className="app-nav" aria-label="Navegação principal">
-          <button
-            type="button"
-            className={`btn ${view.kind === "list" ? "btn-primary" : ""}`}
-            onClick={() => setView({ kind: "list" })}
-          >
-            Partidas
-          </button>
-          <button
-            type="button"
-            className={`btn ${view.kind === "settings" ? "btn-primary" : ""}`}
-            onClick={() => setView({ kind: "settings" })}
-          >
-            Configurações
-          </button>
-        </nav>
-      </header>
-
-      {update && (
-        <UpdateBanner
-          key={update.version}
-          update={update}
-          onBusyChange={handleUpdatingChange}
-        />
-      )}
-
-      <main className="app-main">
-        {view.kind === "list" && (
+    <AnalysisProvider>
+      <AppShell
+        page={page}
+        onNavigate={setPage}
+        notice={
+          update && (
+            <UpdateBanner
+              key={update.version}
+              update={update}
+              onBusyChange={handleUpdatingChange}
+            />
+          )
+        }
+      >
+        {page === "games" && (
           <GameListScreen
-            onSelectGame={(gameId) => setView({ kind: "review", gameId })}
-            onOpenSettings={() => setView({ kind: "settings" })}
+            onSelectGame={(gameId) => {
+              setReviewedId(gameId);
+              setPage("review");
+            }}
+            onOpenSettings={() => setPage("settings")}
           />
         )}
-        {view.kind === "review" && (
-          <ReviewScreen
-            gameId={view.gameId}
-            onBack={() => setView({ kind: "list" })}
-          />
-        )}
-        {view.kind === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
-      </main>
-    </div>
+        {page === "review" &&
+          (reviewedId === null ? (
+            <div className="empty-state">
+              <h1>Nenhuma partida selecionada</h1>
+              <p>Escolha uma partida para revisar.</p>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => setPage("games")}
+              >
+                Ver partidas
+              </button>
+            </div>
+          ) : (
+            <ReviewScreen key={reviewedId} gameId={reviewedId} onBack={() => setPage("games")} />
+          ))}
+        {page === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
+      </AppShell>
+    </AnalysisProvider>
   );
 }

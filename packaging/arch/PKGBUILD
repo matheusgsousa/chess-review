@@ -1,11 +1,11 @@
 # Maintainer: Chess Review contributors
 pkgname=chess-review
-pkgver=${PKGVER:-0.2.1}
+pkgver=${PKGVER:-0.3.0}
 pkgrel=1
 pkgdesc="Revisão lance a lance de partidas de xadrez com Stockfish 19 embutido"
 arch=('x86_64')
 url="https://github.com/matheusgsousa/chess-review"
-license=('MIT' 'GPL-3.0-or-later')
+license=('MIT' 'GPL-3.0-or-later' 'BSD-3-Clause')
 depends=('webkit2gtk-4.1' 'gtk3')
 options=('!strip' '!debug')
 

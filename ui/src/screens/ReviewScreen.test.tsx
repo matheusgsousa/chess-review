@@ -1,7 +1,9 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
+import whiteKing from "../assets/pieces/wK.svg";
+import { AnalysisProvider } from "../lib/analysis";
 import { ReviewScreen } from "./ReviewScreen";
 
 vi.mock("../api/tauri");
@@ -12,13 +14,17 @@ const analysedPayload: tauriApi.ReviewPayload = {
   black: "Adversario",
   white_elo: 1520,
   black_elo: 1500,
+  user_color: "White",
   result: "1-0",
   date: "2026.12.20",
   link: null,
   time_control: "600",
+  opening: { eco: "C20", name: "King's Pawn Game" },
   analysed: true,
   accuracy_white: 88.4,
   accuracy_black: 74.2,
+  initial_eval: { kind: "cp", cp: 30 },
+  pgn: '[White "JogadorA"]\n\n1. e4 e5 2. Qh5 1-0\n',
   plies: [
     {
       number: 1,
@@ -35,6 +41,8 @@ const analysedPayload: tauriApi.ReviewPayload = {
         white_ep_after: 0.55,
         best_uci: "e2e4",
       },
+      eval_after: { kind: "cp", cp: 35 },
+      best_san: "e4",
     },
     {
       number: 2,
@@ -51,6 +59,8 @@ const analysedPayload: tauriApi.ReviewPayload = {
         white_ep_after: 0.55,
         best_uci: "e7e5",
       },
+      eval_after: { kind: "cp", cp: 26 },
+      best_san: "e5",
     },
     {
       number: 3,
@@ -67,6 +77,8 @@ const analysedPayload: tauriApi.ReviewPayload = {
         white_ep_after: 0.25,
         best_uci: "g1f3",
       },
+      eval_after: { kind: "cp", cp: -240 },
+      best_san: "Nf3",
     },
   ],
 };
@@ -76,94 +88,386 @@ const unanalysedPayload: tauriApi.ReviewPayload = {
   analysed: false,
   accuracy_white: null,
   accuracy_black: null,
-  plies: analysedPayload.plies.map((p) => ({ ...p, review: null })),
+  initial_eval: null,
+  plies: analysedPayload.plies.map((p) => ({ ...p, review: null, eval_after: null, best_san: null })),
 };
 
-describe("ReviewScreen", () => {
+async function openReview(payload: tauriApi.ReviewPayload) {
+  vi.mocked(tauriApi.getReview).mockResolvedValue(payload);
+  render(<ReviewScreen gameId={1} onBack={() => {}} />, { wrapper: AnalysisProvider });
+  await screen.findByRole("img", { name: /^Tabuleiro/ });
+}
+
+const board = () => screen.getByRole("img", { name: /^Tabuleiro/ });
+/** Casas na ordem da tela: a primeira é a de cima, à esquerda. */
+const squares = () =>
+  [...board().querySelectorAll("[data-square]")].map((s) => s.getAttribute("data-square"));
+const player = (side: "brancas" | "pretas") =>
+  screen.getByRole("group", { name: `Jogador das ${side}` });
+const evalBar = () => screen.getByRole("img", { name: /^Avaliação/ });
+
+describe("Revisão: tabuleiro e jogadores", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(tauriApi.getSettings).mockResolvedValue({
-      stockfish_path: "/usr/games/stockfish",
-      depth: 18,
-      threads: 2,
-      hash_mb: 128,
-      chesscom_user: "JogadorA",
-    });
     vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
   });
 
-  it("exibe precisão, classes em pt-BR, navegação por botões/teclado e seta de melhor lance", async () => {
-    const user = userEvent.setup();
-    vi.mocked(tauriApi.getReview).mockResolvedValueOnce(analysedPayload);
+  it("abre na posição inicial, com as peças desenhadas", async () => {
+    await openReview(analysedPayload);
 
-    render(<ReviewScreen gameId={1} onBack={() => {}} />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/88[.,]4%/)).toBeInTheDocument();
-      expect(screen.getByText(/74[.,]2%/)).toBeInTheDocument();
-    });
-
-    expect(screen.getByText("Livro")).toBeInTheDocument();
-    expect(screen.getByText("Melhor")).toBeInTheDocument();
-    expect(screen.getByText("Erro grave")).toBeInTheDocument();
-    expect(screen.getByText("9:59")).toBeInTheDocument();
-
-    // Sem seta no início
-    expect(screen.queryByTestId("best-move-arrow")).not.toBeInTheDocument();
-
-    // Avança para o lance 3 (Erro grave) usando End
-    await user.keyboard("{End}");
-    expect(screen.getByTestId("best-move-arrow")).toBeInTheDocument();
-
-    // Volta com ArrowLeft para o lance 2 (Melhor) — sem seta
-    await user.keyboard("{ArrowLeft}");
-    expect(screen.queryByTestId("best-move-arrow")).not.toBeInTheDocument();
-
-    // Gráfico de avaliação permite clicar em ponto para navegar
-    const point3 = screen.getByTestId("eval-point-2");
-    await user.click(point3);
-    expect(screen.getByTestId("best-move-arrow")).toBeInTheDocument();
+    expect(board()).toHaveAccessibleName("Tabuleiro: posição inicial. Brancas jogam.");
+    expect(board().querySelectorAll("[data-square] img")).toHaveLength(32);
+    expect(board().querySelector('[data-square="e1"] img')).toHaveAttribute(
+      "src",
+      whiteKing,
+    );
+    expect(evalBar()).toHaveAccessibleName("Avaliação +0.30");
+    // Num tabuleiro certo, a1 e h8 são escuras e h1 é clara.
+    expect(board().querySelector('[data-square="a1"]')).toHaveClass("square--dark");
+    expect(board().querySelector('[data-square="h8"]')).toHaveClass("square--dark");
+    expect(board().querySelector('[data-square="h1"]')).toHaveClass("square--light");
   });
 
-  it("inicia análise, atualiza progresso e permite cancelar", async () => {
-    const user = userEvent.setup();
-    vi.mocked(tauriApi.getReview).mockResolvedValueOnce(unanalysedPayload);
+  it("descreve o lance e mostra a classe na casa de destino", async () => {
+    await openReview(analysedPayload);
+    await userEvent.keyboard("{End}");
 
-    let emitProgress: ((p: tauriApi.AnalysisProgress) => void) | undefined;
-    vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (cb) => {
-      emitProgress = cb;
+    expect(board()).toHaveAccessibleName(
+      "Tabuleiro: 2. Qh5 das brancas, Capivara. Pretas jogam.",
+    );
+    expect(board().querySelector('[data-square="h5"]')).toHaveTextContent("??");
+    expect(evalBar()).toHaveAccessibleName("Avaliação −2.40");
+  });
+
+  it("nas pretas do usuário, abre invertido e com \"você\" embaixo", async () => {
+    await openReview({ ...analysedPayload, user_color: "Black" });
+
+    expect(squares()[0]).toBe("h1");
+    expect(player("pretas")).toHaveTextContent("você");
+    expect(player("brancas")).not.toHaveTextContent("você");
+    expect(
+      player("brancas").compareDocumentPosition(player("pretas")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("sem o usuário na partida, as brancas ficam embaixo e ninguém é \"você\"", async () => {
+    await openReview({ ...analysedPayload, user_color: null });
+
+    expect(squares()[0]).toBe("a8");
+    expect(screen.queryByText("você")).not.toBeInTheDocument();
+  });
+
+  it("inverte pelo botão e pela tecla F, mas não com Ctrl+F", async () => {
+    await openReview(analysedPayload);
+
+    await userEvent.keyboard("f");
+    expect(squares()[0]).toBe("h1");
+    await userEvent.keyboard("{Control>}f{/Control}");
+    expect(squares()[0]).toBe("h1");
+    await userEvent.click(screen.getByRole("button", { name: /Inverter tabuleiro/ }));
+    expect(squares()[0]).toBe("a8");
+  });
+
+  it("mostra rating e relógio de cada lado no lance atual", async () => {
+    await openReview(analysedPayload);
+    expect(player("brancas")).toHaveTextContent("JogadorA(1520)");
+    expect(player("brancas")).toHaveTextContent("10:00");
+
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(player("brancas")).toHaveTextContent("9:59");
+    expect(player("pretas")).toHaveTextContent("9:55");
+  });
+
+  it("mostra as capturas e a vantagem de material", async () => {
+    const [first] = analysedPayload.plies;
+    await openReview({
+      ...analysedPayload,
+      plies: [
+        {
+          ...first,
+          san: "exd5",
+          uci: "e4d5",
+          fen_before: "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1",
+          fen_after: "4k3/8/8/3P4/8/8/8/4K3 b - - 0 1",
+        },
+      ],
+    });
+    await userEvent.keyboard("{End}");
+
+    expect(player("brancas")).toHaveTextContent("+1");
+    expect(player("brancas").querySelectorAll(".player-bar__captured img")).toHaveLength(1);
+    expect(player("pretas")).not.toHaveTextContent("+1");
+  });
+
+  it("sem lances, mostra a posição inicial e não oferece análise", async () => {
+    await openReview({ ...unanalysedPayload, plies: [] });
+
+    expect(board().querySelectorAll("[data-square] img")).toHaveLength(32);
+    expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+  });
+});
+
+const card = () => screen.getByRole("region", { name: "Lance selecionado" });
+const move = (name: string) => screen.getByRole("button", { name });
+
+describe("Revisão: painel", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+  });
+
+  it("o cabeçalho traz abertura, ritmo, data e resultado", async () => {
+    await openReview(analysedPayload);
+
+    expect(screen.getByRole("heading", { name: "King's Pawn Game" })).toBeInTheDocument();
+    expect(screen.getByText("Rápida 10 min · 20 dez 2026 · 1-0")).toBeInTheDocument();
+  });
+
+  it("sem abertura conhecida, o título é a dupla, e dados ausentes são omitidos", async () => {
+    await openReview({ ...analysedPayload, opening: null, time_control: "-", date: "????.??.??" });
+
+    expect(screen.getByRole("heading", { name: "JogadorA vs Adversario" })).toBeInTheDocument();
+    expect(screen.getByText("1-0")).toBeInTheDocument();
+  });
+
+  it("o cartão descreve o lance, a avaliação, o que era melhor e as precisões", async () => {
+    await openReview(analysedPayload);
+    expect(card()).toHaveTextContent("Posição inicial");
+    expect(card()).toHaveTextContent("+0.30");
+    expect(card()).toHaveTextContent("Brancas88,4%");
+    expect(card()).toHaveTextContent("Pretas74,2%");
+
+    await userEvent.keyboard("{End}");
+    expect(card()).toHaveTextContent("Qh5 é uma capivara");
+    expect(card()).toHaveTextContent("−2.40");
+    expect(card()).toHaveTextContent("Melhor era Nf3");
+    expect(screen.queryByText(/Erro grave/)).not.toBeInTheDocument();
+  });
+
+  it("não sugere outro lance quando o jogado é o melhor ou é de livro", async () => {
+    await openReview(analysedPayload);
+
+    await userEvent.keyboard("{ArrowRight}");
+    expect(card()).toHaveTextContent("e4 é teoria (livro)");
+    expect(card()).not.toHaveTextContent("Melhor era");
+    await userEvent.keyboard("{ArrowRight}");
+    expect(card()).toHaveTextContent("e5 é o melhor");
+    expect(card()).not.toHaveTextContent("Melhor era");
+  });
+
+  it("mostra a seta só nos lances ruins", async () => {
+    await openReview(analysedPayload);
+    expect(screen.queryByTestId("best-move-arrow")).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{End}");
+    expect(screen.getByTestId("best-move-arrow")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(screen.queryByTestId("best-move-arrow")).not.toBeInTheDocument();
+  });
+
+  it("a tabela separa brancas e pretas, diz a classe e leva ao lance", async () => {
+    await openReview(analysedPayload);
+
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Nº",
+      "Brancas",
+      "Pretas",
+    ]);
+    expect(screen.getByRole("row", { name: /^1\./ })).toContainElement(move("e5, Melhor"));
+
+    await userEvent.click(move("Qh5, Capivara"));
+    expect(move("Qh5, Capivara")).toHaveAttribute("aria-pressed", "true");
+    expect(card()).toHaveTextContent("Qh5");
+    expect(move("e4, Livro")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a tabela mantém o lance ativo visível quando a altura dela muda, e só então", async () => {
+    let resize: (height: number) => void = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resize = (height) =>
+            callback([{ contentRect: { height } } as ResizeObserverEntry], this as ResizeObserver);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      await openReview(analysedPayload);
+      act(() => resize(200));
+      await userEvent.keyboard("{End}");
+      reveal.mockClear();
+
+      act(() => resize(170));
+      expect(reveal).toHaveBeenCalledOnce();
+      expect(reveal.mock.contexts[0]).toBe(move("Qh5, Capivara"));
+
+      // Só a largura mudou: a rolagem feita pelo usuário fica como está.
+      act(() => resize(170));
+      expect(reveal).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("o gráfico leva ao lance clicado, inclusive à posição inicial", async () => {
+    await openReview(analysedPayload);
+
+    await userEvent.click(screen.getByTestId("eval-point-2"));
+    expect(card()).toHaveTextContent("e5 é o melhor");
+    await userEvent.click(screen.getByTestId("eval-point-0"));
+    expect(card()).toHaveTextContent("Posição inicial");
+    expect(screen.queryByTestId("eval-point-4")).not.toBeInTheDocument();
+  });
+
+  it("os botões percorrem a partida e param nos extremos sem perder o foco", async () => {
+    await openReview(analysedPayload);
+    const next = screen.getByRole("button", { name: /Próximo lance/ });
+    const previous = screen.getByRole("button", { name: /Lance anterior/ });
+    expect(previous).toHaveAttribute("aria-disabled", "true");
+
+    await userEvent.click(next);
+    await userEvent.click(next);
+    expect(card()).toHaveTextContent("e5 é o melhor");
+    await userEvent.click(next);
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveFocus();
+    await userEvent.click(next);
+    expect(card()).toHaveTextContent("Qh5");
+
+    await userEvent.click(previous);
+    expect(card()).toHaveTextContent("e5 é o melhor");
+    await userEvent.click(screen.getByRole("button", { name: /Início/ }));
+    expect(card()).toHaveTextContent("Posição inicial");
+    await userEvent.click(screen.getByRole("button", { name: /Fim/ }));
+    expect(card()).toHaveTextContent("Qh5");
+    await userEvent.keyboard("{Home}");
+    expect(card()).toHaveTextContent("Posição inicial");
+  });
+
+  it("copia o PGN salvo e confirma", async () => {
+    const user = userEvent.setup();
+    await openReview(analysedPayload);
+
+    await user.click(screen.getByRole("button", { name: "Copiar PGN" }));
+
+    expect(await screen.findByText("Copiado")).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(analysedPayload.pgn);
+  });
+
+  it("avisa quando não consegue copiar", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("sem permissão"));
+    await openReview(analysedPayload);
+
+    await user.click(screen.getByRole("button", { name: "Copiar PGN" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Não foi possível copiar o PGN: sem permissão",
+    );
+    expect(screen.queryByText("Copiado")).not.toBeInTheDocument();
+  });
+
+  it("erro ao carregar oferece voltar a Partidas", async () => {
+    const onBack = vi.fn();
+    vi.mocked(tauriApi.getReview).mockRejectedValue("partida 1 não encontrada");
+    render(<ReviewScreen gameId={1} onBack={onBack} />, { wrapper: AnalysisProvider });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("partida 1 não encontrada");
+    await userEvent.click(screen.getByRole("button", { name: "Ver partidas" }));
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Revisão: análise", () => {
+  let emitProgress: (p: tauriApi.AnalysisProgress) => void;
+  let finish: () => void;
+  let fail: (reason: string) => void;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
+      emitProgress = handler;
       return () => {};
     });
-
-    let rejectAnalysis: ((err: Error) => void) | undefined;
     vi.mocked(tauriApi.analyseGame).mockImplementation(
       () =>
-        new Promise((_, reject) => {
-          rejectAnalysis = reject;
+        new Promise((resolve, reject) => {
+          finish = () => resolve(analysedPayload);
+          fail = reject;
         }),
     );
-    vi.mocked(tauriApi.cancelAnalysis).mockResolvedValueOnce();
+    vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+    await openReview(unanalysedPayload);
+  });
 
-    render(<ReviewScreen gameId={1} onBack={() => {}} />);
+  const analyse = () => userEvent.click(move("Analisar partida"));
 
-    const btn = await screen.findByRole("button", { name: "Analisar partida" });
-    await user.click(btn);
+  it("sem análise, o lugar do gráfico oferece analisar, sem inventar avaliação", () => {
+    expect(move("Analisar partida")).toBeInTheDocument();
+    expect(screen.queryByTestId("eval-point-0")).not.toBeInTheDocument();
+    expect(evalBar()).toHaveAccessibleName("Avaliação indisponível");
+    expect(card()).toHaveTextContent("—");
+    expect(move("Qh5")).toBeInTheDocument();
+  });
 
-    act(() => {
-      emitProgress?.({ game_id: 1, done: 2, total: 4 });
-    });
+  it("mostra o progresso e permite cancelar", async () => {
+    await analyse();
+    act(() => emitProgress({ game_id: 1, done: 2, total: 4 }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 / 4");
+    expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
 
-    expect(screen.getByText(/2 \/ 4/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Cancelar análise" }));
+    await userEvent.click(move("Cancelar análise"));
     expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(1);
+    act(() => fail("análise cancelada"));
 
-    act(() => {
-      rejectAnalysis?.(new Error("análise cancelada"));
-    });
+    expect(
+      await screen.findByText("Análise cancelada. O que já foi analisado está salvo."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(move("Analisar partida")).toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/cancelada/i);
-    });
+  it("entre o fim da análise e a chegada do resultado, não oferece analisar", async () => {
+    await analyse();
+    let deliver: (review: tauriApi.ReviewPayload) => void = () => {};
+    vi.mocked(tauriApi.getReview).mockImplementation(
+      () => new Promise((resolve) => (deliver = resolve)),
+    );
+    await act(async () => finish());
+
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando o resultado...");
+    expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancelar análise" })).not.toBeInTheDocument();
+
+    await act(async () => deliver(analysedPayload));
+    expect(screen.getByTestId("eval-point-0")).toBeInTheDocument();
+  });
+
+  it("se o resultado não chegar, mostra o erro e deixa tentar de novo", async () => {
+    await analyse();
+    vi.mocked(tauriApi.getReview).mockRejectedValue("banco ocupado");
+    await act(async () => finish());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
+    expect(move("Analisar partida")).toBeInTheDocument();
+  });
+
+  it("ao terminar, mantém o lance e a orientação", async () => {
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}f");
+    await analyse();
+    vi.mocked(tauriApi.getReview).mockResolvedValue(analysedPayload);
+    await act(async () => finish());
+
+    expect(await screen.findByTestId("eval-point-0")).toBeInTheDocument();
+    expect(card()).toHaveTextContent("e5 é o melhor");
+    expect(squares()[0]).toBe("h1");
   });
 });

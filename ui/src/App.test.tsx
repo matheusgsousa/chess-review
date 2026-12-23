@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,62 @@ import * as tauriApi from "./api/tauri";
 import { App } from "./App";
 
 vi.mock("./api/tauri");
+
+const settings: tauriApi.Settings = {
+  stockfish_path: "",
+  depth: 18,
+  threads: 2,
+  hash_mb: 128,
+  chesscom_user: "",
+};
+
+function gameRow(id: number): tauriApi.GameRow {
+  return {
+    id,
+    key: `k${id}`,
+    white: "JogadorA",
+    black: `Oponente${id}`,
+    white_elo: 1500,
+    black_elo: 1490,
+    result: "1-0",
+    date: "2026.12.20",
+    link: null,
+    time_control: "600",
+    analysed: false,
+  };
+}
+
+function reviewOf(id: number): tauriApi.ReviewPayload {
+  const { id: game_id, key: _key, ...game } = gameRow(id);
+  return {
+    ...game,
+    game_id,
+    user_color: null,
+    opening: null,
+    initial_eval: null,
+    pgn: "",
+    accuracy_white: null,
+    accuracy_black: null,
+    plies: [
+      {
+        number: 1,
+        color: "White",
+        san: "e4",
+        uci: "e2e4",
+        fen_before: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        fen_after: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        clock_ms: null,
+        review: null,
+        eval_after: null,
+        best_san: null,
+      },
+    ],
+  };
+}
+
+function analysedReviewOf(id: number): tauriApi.ReviewPayload {
+  return { ...reviewOf(id), analysed: true, accuracy_white: 91.5, accuracy_black: 80 };
+}
 
 describe("App", () => {
   beforeEach(() => {
@@ -28,6 +84,161 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Abrir Configurações" }));
 
     expect(await screen.findByLabelText(/Usuário do chess\.com/i)).toBeInTheDocument();
+  });
+
+  describe("barra lateral", () => {
+    const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
+    const item = (name: string) => within(nav()).getByRole("button", { name });
+
+    beforeEach(() => {
+      vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+    });
+
+    it("abre em Partidas e leva às três telas, sem Dashboard", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+      expect(within(nav()).getAllByRole("button")).toHaveLength(3);
+      expect(item("Partidas")).toHaveAttribute("aria-current", "page");
+
+      await user.click(item("Configurações"));
+      expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
+      expect(item("Configurações")).toHaveAttribute("aria-current", "page");
+      expect(item("Partidas")).not.toHaveAttribute("aria-current");
+    });
+
+    it("sem partida revisada, a Revisão leva de volta a Partidas", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(item("Revisão"));
+      expect(screen.getByText("Nenhuma partida selecionada")).toBeInTheDocument();
+      expect(tauriApi.getReview).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Ver partidas" }));
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+    });
+
+    it("a Revisão abre a última partida revisada", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(item("Partidas"));
+      await user.click(await screen.findByRole("button", { name: /Oponente8/ }));
+      await screen.findAllByText(/Oponente8/);
+      await user.click(item("Configurações"));
+      await user.click(item("Revisão"));
+
+      expect((await screen.findAllByText(/Oponente8/)).length).toBeGreaterThan(0);
+      expect(tauriApi.getReview).toHaveBeenLastCalledWith(8);
+    });
+  });
+
+  describe("análise em andamento", () => {
+    const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
+    const goTo = (name: string) => userEvent.click(within(nav()).getByRole("button", { name }));
+    const find = (name: string) => screen.findByRole("button", { name });
+    let emit: (progress: tauriApi.AnalysisProgress) => void;
+    let finish: () => void;
+    let fail: (reason: string) => void;
+
+    beforeEach(() => {
+      vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+      vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
+        emit = handler;
+        return () => {};
+      });
+      vi.mocked(tauriApi.analyseGame).mockImplementation(
+        (id) =>
+          new Promise((resolve, reject) => {
+            finish = () => resolve(analysedReviewOf(id));
+            fail = reject;
+          }),
+      );
+    });
+
+    async function startAnalysis() {
+      render(<App />);
+      await userEvent.click(await screen.findByRole("button", { name: /Oponente7/ }));
+      await userEvent.click(await find("Analisar partida"));
+      await find("Cancelar análise");
+    }
+
+    it("continua ao sair da Revisão e voltar, sem começar outra", async () => {
+      await startAnalysis();
+      await goTo("Partidas");
+      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      await goTo("Revisão");
+
+      expect(await screen.findByText(/1 \/ 2/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+      expect(tauriApi.analyseGame).toHaveBeenCalledOnce();
+
+      await userEvent.click(await find("Cancelar análise"));
+      expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(7);
+    });
+
+    it("não aparece em outra partida", async () => {
+      await startAnalysis();
+      await goTo("Partidas");
+      await userEvent.click(await screen.findByRole("button", { name: /Oponente8/ }));
+
+      expect(await find("Analisar partida")).toBeInTheDocument();
+      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      expect(screen.queryByText(/1 \/ 2/)).not.toBeInTheDocument();
+    });
+
+    it("concluída em outra tela, a Revisão já abre com o resultado", async () => {
+      await startAnalysis();
+      await goTo("Configurações");
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
+      await act(async () => finish());
+      await goTo("Revisão");
+
+      expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancelar análise" })).not.toBeInTheDocument();
+    });
+
+    it("concluída com a Revisão aberta, mostra o resultado", async () => {
+      await startAnalysis();
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
+      await act(async () => finish());
+
+      expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
+    });
+
+    it("mostra a falha ao voltar, e ela some ao analisar de novo", async () => {
+      await startAnalysis();
+      await goTo("Partidas");
+      await act(async () => fail("motor encerrou"));
+      await goTo("Revisão");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("motor encerrou");
+      await userEvent.click(await find("Analisar partida"));
+
+      expect(await find("Cancelar análise")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(tauriApi.analyseGame).toHaveBeenCalledTimes(2);
+    });
+
+    it("se o cancelamento falhar, avisa e a análise continua", async () => {
+      vi.mocked(tauriApi.cancelAnalysis).mockRejectedValue("indisponível");
+      await startAnalysis();
+      await userEvent.click(await find("Cancelar análise"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("indisponível");
+      expect(await find("Cancelar análise")).toBeInTheDocument();
+    });
   });
 
   describe("análises bloqueadas por uma atualização que a tela perdeu ao recarregar", () => {

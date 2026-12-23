@@ -1,7 +1,8 @@
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{ChessComSource, RemoteGame, SyncError};
 use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
-use chess_review_core::service::{AppService, ServiceError, Settings};
+use chess_review_core::pgn::Color;
+use chess_review_core::service::{AppService, PositionEval, ReviewPayload, ServiceError, Settings};
 use chess_review_core::store::Store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -299,7 +300,10 @@ fn analyse_game_cancellation_preserves_partial_evals() {
         cancel_after_call: Some((2, cancel.clone())),
     };
     let res = svc.analyse_game(id, &mut engine, cancel, |_, _| {});
-    assert!(matches!(res, Err(ServiceError::Cancelled)));
+    let err = res.unwrap_err();
+    assert!(matches!(err, ServiceError::Cancelled));
+    // A UI reconhece o cancelamento por este texto (ANALYSIS_CANCELLED em api/tauri.ts).
+    assert_eq!(err.to_string(), "análise cancelada");
     assert_eq!(engine.calls, 2);
 
     let partial = store.get_analysis(id).unwrap().unwrap();
@@ -321,4 +325,306 @@ fn analyse_game_propagates_engine_error() {
     };
     let res = svc.analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {});
     assert!(matches!(res, Err(ServiceError::Engine(EngineError::Died))));
+}
+
+/// Motor que devolve as avaliações em ordem; depois delas, a posição não tem lance legal.
+struct ScriptedEngine {
+    script: std::vec::IntoIter<(Score, &'static str)>,
+}
+
+impl ScriptedEngine {
+    fn new(script: Vec<(Score, &'static str)>) -> Self {
+        Self {
+            script: script.into_iter(),
+        }
+    }
+}
+
+impl Engine for ScriptedEngine {
+    fn analyse(&mut self, _fen: &str, _limit: Limit) -> Result<Analysis, EngineError> {
+        let (score, best) = self.script.next().ok_or(EngineError::NoLegalMove)?;
+        Ok(Analysis {
+            score,
+            best_uci: best.to_string(),
+            pv: Vec::new(),
+            depth: 18,
+        })
+    }
+}
+
+/// Importa `pgn`, analisa com as avaliações dadas e devolve a revisão relida do banco.
+fn review_with(pgn: &str, script: Vec<(Score, &'static str)>) -> ReviewPayload {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(pgn).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    svc.analyse_game(
+        id,
+        &mut ScriptedEngine::new(script),
+        Arc::new(AtomicBool::new(false)),
+        |_, _| {},
+    )
+    .unwrap();
+    svc.get_review(id).unwrap()
+}
+
+fn evals_of(review: &ReviewPayload) -> Vec<Option<PositionEval>> {
+    std::iter::once(review.initial_eval)
+        .chain(review.plies.iter().map(|p| p.eval_after))
+        .collect()
+}
+
+#[test]
+fn a_avaliacao_e_sempre_do_ponto_de_vista_das_brancas() {
+    let review = review_with(
+        "1. e4 e5 2. Nf3 *",
+        vec![
+            (Score::Cp(30), "e2e4"),
+            (Score::Cp(-25), "e7e5"),
+            (Score::Mate(3), "g1f3"),
+            (Score::Mate(2), "b8c6"),
+        ],
+    );
+
+    assert_eq!(
+        evals_of(&review),
+        vec![
+            Some(PositionEval::Cp { cp: 30 }),
+            Some(PositionEval::Cp { cp: 25 }),
+            Some(PositionEval::Mate {
+                winner: Color::White,
+                moves: 3
+            }),
+            Some(PositionEval::Mate {
+                winner: Color::Black,
+                moves: 2
+            }),
+        ]
+    );
+
+    let losing = review_with(
+        "1. e4 *",
+        vec![(Score::Mate(-4), "e2e4"), (Score::Mate(-1), "e7e5")],
+    );
+    assert_eq!(
+        evals_of(&losing),
+        vec![
+            Some(PositionEval::Mate {
+                winner: Color::Black,
+                moves: 4
+            }),
+            Some(PositionEval::Mate {
+                winner: Color::White,
+                moves: 1
+            }),
+        ]
+    );
+}
+
+#[test]
+fn o_mate_no_tabuleiro_informa_quem_venceu_e_o_afogamento_e_igualdade() {
+    let cp = |n: usize| vec![(Score::Cp(0), "a2a3"); n];
+    for (pgn, plies, last) in [
+        (
+            "1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0",
+            7,
+            PositionEval::Mate {
+                winner: Color::White,
+                moves: 0,
+            },
+        ),
+        (
+            "1. f3 e5 2. g4 Qh4# 0-1",
+            4,
+            PositionEval::Mate {
+                winner: Color::Black,
+                moves: 0,
+            },
+        ),
+        (
+            "1. e3 a5 2. Qh5 Ra6 3. Qxa5 h5 4. h4 Rah6 5. Qxc7 f6 6. Qxd7+ Kf7 7. Qxb7 Qd3 \
+             8. Qxb8 Qh7 9. Qxc8 Kg6 10. Qe6 1/2-1/2",
+            19,
+            PositionEval::Cp { cp: 0 },
+        ),
+    ] {
+        let review = review_with(pgn, cp(plies));
+        assert_eq!(review.plies.last().unwrap().eval_after, Some(last), "{pgn}");
+    }
+}
+
+#[test]
+fn a_avaliacao_tem_o_formato_que_a_ui_espera() {
+    let json = |eval| serde_json::to_value(eval).unwrap();
+    assert_eq!(
+        json(PositionEval::Cp { cp: -35 }),
+        serde_json::json!({"kind": "cp", "cp": -35})
+    );
+    assert_eq!(
+        json(PositionEval::Mate {
+            winner: Color::White,
+            moves: 3
+        }),
+        serde_json::json!({"kind": "mate", "winner": "White", "moves": 3})
+    );
+}
+
+#[test]
+fn analise_parcial_nao_mostra_avaliacoes() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut engine = FakeEngine {
+        calls: 0,
+        fail_on_call: None,
+        cancel_after_call: Some((2, cancel.clone())),
+    };
+    svc.analyse_game(id, &mut engine, cancel, |_, _| {})
+        .unwrap_err();
+
+    let review = svc.get_review(id).unwrap();
+    assert!(!review.analysed);
+    assert_eq!(evals_of(&review), vec![None; 6]);
+}
+
+#[test]
+fn o_melhor_lance_vem_em_notacao_de_xadrez() {
+    // Posição antes do lance `n`, com `best` como melhor lance do motor nela.
+    let best_san = |pgn: &str, n: usize, best: &'static str| {
+        let mut script = vec![(Score::Cp(0), ""); n];
+        script.push((Score::Cp(0), best));
+        script.resize(60, (Score::Cp(0), ""));
+        review_with(pgn, script).plies[n].best_san.clone()
+    };
+    let san = |s: &str| Some(s.to_string());
+
+    assert_eq!(best_san("1. e4 *", 0, "g1f3"), san("Nf3"));
+    let italian = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 *";
+    assert_eq!(best_san(italian, 6, "e1g1"), san("O-O"));
+    let promotion = "1. a4 b5 2. axb5 a6 3. bxa6 Bb7 4. a7 e6 5. h3 *";
+    assert_eq!(best_san(promotion, 8, "a7b8q"), san("axb8=Q"));
+    assert_eq!(best_san(promotion, 8, "a7b8n"), san("axb8=N"));
+    assert_eq!(
+        best_san("1. e4 f6 2. d4 a6 3. a3 *", 4, "d1h5"),
+        san("Qh5+")
+    );
+    assert_eq!(best_san("1. f3 e5 2. g4 a6 *", 3, "d8h4"), san("Qh4#"));
+
+    // Sem lance do motor, ou com um lance impossível, não há sugestão nem erro.
+    assert_eq!(best_san("1. e4 *", 0, ""), None);
+    assert_eq!(best_san("1. e4 *", 0, "e2e5"), None);
+    assert_eq!(best_san("1. e4 *", 0, "lixo"), None);
+}
+
+#[test]
+fn a_revisao_traz_a_abertura_mesmo_sem_analise() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    let review = svc.get_review(id).unwrap();
+    assert!(!review.analysed);
+    assert_eq!(
+        serde_json::to_value(&review).unwrap()["opening"],
+        serde_json::json!({"eco": "C60", "name": "Ruy Lopez"})
+    );
+}
+
+#[test]
+fn a_revisao_diz_qual_e_a_cor_do_usuario() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    // Nunca configurado.
+    assert_eq!(svc.get_review(id).unwrap().user_color, None);
+    for (user, expected) in [
+        ("JogadorA", Some(Color::White)),
+        ("  jogadora ", Some(Color::White)),
+        ("ADVERSARIO", Some(Color::Black)),
+        ("OutraPessoa", None),
+        ("", None),
+    ] {
+        svc.save_settings(&Settings {
+            chesscom_user: user.to_string(),
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(svc.get_review(id).unwrap().user_color, expected, "{user:?}");
+    }
+}
+
+#[test]
+fn sem_usuario_uma_partida_sem_nomes_nao_e_do_usuario() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn("1. e4 e5 *").unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    assert_eq!(svc.get_review(id).unwrap().user_color, None);
+}
+
+#[test]
+fn a_revisao_devolve_o_pgn_salvo_sem_alteracao() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    let pgn = svc.get_review(id).unwrap().pgn;
+    assert_eq!(Some(&pgn), store.game_pgn(id).unwrap().as_ref());
+    assert!(pgn.contains("[Link \"https://www.chess.com/game/live/123456\"]"));
+    assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6 3. Bb5 1-0"));
+}
+
+/// Avaliações no formato gravado pela `0.2.x`: a revisão nova não pode exigir reanálise.
+#[test]
+fn partida_analisada_antes_da_p8_abre_completa_sem_motor() {
+    let saved = r#"[
+        {"score":{"Cp":30},"best_uci":"g1f3","pv":["g1f3"],"depth":18},
+        {"score":{"Cp":-28},"best_uci":"e7e5","pv":["e7e5"],"depth":18},
+        {"score":{"Cp":31},"best_uci":"g1f3","pv":["g1f3"],"depth":18},
+        {"score":{"Cp":-29},"best_uci":"b8c6","pv":["b8c6"],"depth":18},
+        {"score":{"Cp":33},"best_uci":"f1b5","pv":["f1b5"],"depth":18},
+        {"score":{"Cp":-30},"best_uci":"a7a6","pv":["a7a6"],"depth":18}
+    ]"#;
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let evals: Vec<Analysis> = serde_json::from_str(saved).unwrap();
+    store.save_analysis(id, &evals).unwrap();
+
+    let review = svc.get_review(id).unwrap();
+    assert!(review.analysed);
+    assert!(review.accuracy_white.is_some() && review.accuracy_black.is_some());
+    assert_eq!(review.opening.as_ref().unwrap().name, "Ruy Lopez");
+    assert_eq!(review.initial_eval, Some(PositionEval::Cp { cp: 30 }));
+    assert_eq!(
+        review.plies[0].eval_after,
+        Some(PositionEval::Cp { cp: 28 })
+    );
+    assert_eq!(review.plies[0].best_san.as_deref(), Some("Nf3"));
+    assert_eq!(
+        review.plies[4].eval_after,
+        Some(PositionEval::Cp { cp: 30 })
+    );
+
+    let mut engine = FakeEngine::ok();
+    let again = svc
+        .analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {})
+        .unwrap();
+    assert_eq!(engine.calls, 0);
+    assert_eq!(again, review);
 }

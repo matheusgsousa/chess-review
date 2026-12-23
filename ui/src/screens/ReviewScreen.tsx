@@ -1,30 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  analyseGame,
-  cancelAnalysis,
-  getReview,
-  getSettings,
-  onAnalysisProgress,
-  type AnalysisProgress,
-  type MoveClass,
-  type ReviewPayload,
-} from "../api/tauri";
-import { ChessBoard } from "../components/ChessBoard";
-import { EvalBar } from "../components/EvalBar";
-import { EvalChart } from "../components/EvalChart";
-import {
-  errorMessage,
-  formatClock,
-  MOVE_CLASS_ICON,
-  MOVE_CLASS_LABEL,
-} from "../utils/format";
-
-const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const ARROW_CLASSES: ReadonlySet<MoveClass> = new Set([
-  "Inaccuracy",
-  "Mistake",
-  "Blunder",
-]);
+import type { Color } from "../api/tauri";
+import { AnalysisBox } from "../components/review/AnalysisBox";
+import { Board } from "../components/review/Board";
+import { EvalBar } from "../components/review/EvalBar";
+import { EvalChart } from "../components/review/EvalChart";
+import { MoveCard } from "../components/review/MoveCard";
+import { MoveTable } from "../components/review/MoveTable";
+import { PlayerBar } from "../components/review/PlayerBar";
+import { ReviewControls } from "../components/review/ReviewControls";
+import { clocksAt, sideToMove } from "../lib/chess";
+import { formatDate, formatTimeControl, initialClockMs } from "../lib/format";
+import { useReview } from "../lib/useReview";
 
 interface ReviewScreenProps {
   gameId: number;
@@ -32,309 +17,108 @@ interface ReviewScreenProps {
 }
 
 export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
-  const [review, setReview] = useState<ReviewPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const review = useReview(gameId);
+  const { data, position, ply, flipped } = review;
 
-  // -1 = posição inicial (antes do lance 1); 0..plies.length - 1 = após o lance i
-  const [plyIndex, setPlyIndex] = useState(-1);
-  const [orientation, setOrientation] = useState<"white" | "black">("white");
-
-  const [analysing, setAnalysing] = useState(false);
-  const [progress, setProgress] = useState<AnalysisProgress | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [data, settings] = await Promise.all([
-          getReview(gameId),
-          getSettings(),
-        ]);
-        if (!active) return;
-        setReview(data);
-        setPlyIndex(-1);
-        const userLower = settings.chesscom_user.trim().toLowerCase();
-        if (userLower && data.black.toLowerCase() === userLower) {
-          setOrientation("black");
-        } else {
-          setOrientation("white");
-        }
-      } catch (err) {
-        if (active) setError(`Erro ao carregar partida: ${errorMessage(err)}`);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [gameId]);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    void onAnalysisProgress((p) => {
-      if (p.game_id === gameId) {
-        setProgress(p);
-      }
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      unlisten?.();
-    };
-  }, [gameId]);
-
-  const maxIndex = review ? review.plies.length - 1 : -1;
-
-  const goFirst = useCallback(() => setPlyIndex(-1), []);
-  const goPrev = useCallback(
-    () => setPlyIndex((i) => Math.max(-1, i - 1)),
-    [],
-  );
-  const goNext = useCallback(
-    () => setPlyIndex((i) => Math.min(maxIndex, i + 1)),
-    [maxIndex],
-  );
-  const goLast = useCallback(() => setPlyIndex(maxIndex), [maxIndex]);
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        goPrev();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        goNext();
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        goFirst();
-      } else if (e.key === "End") {
-        e.preventDefault();
-        goLast();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goFirst, goLast, goNext, goPrev]);
-
-  async function handleAnalyse() {
-    setAnalysing(true);
-    setError(null);
-    setProgress(null);
-    try {
-      const updated = await analyseGame(gameId);
-      setReview(updated);
-    } catch (err) {
-      setError(`Não foi possível concluir a análise: ${errorMessage(err)}`);
-    } finally {
-      setAnalysing(false);
-    }
-  }
-
-  async function handleCancel() {
-    try {
-      await cancelAnalysis(gameId);
-    } catch (err) {
-      setError(`Erro ao cancelar análise: ${errorMessage(err)}`);
-    }
-  }
-
-  if (loading) {
-    return <p className="muted">Carregando revisão...</p>;
-  }
-
-  if (!review) {
+  if (!data) {
     return (
-      <section className="screen">
-        <button type="button" className="btn" onClick={onBack}>
-          ← Voltar
-        </button>
-        {error && (
-          <div role="alert" className="banner banner-error">
-            {error}
-          </div>
+      <div className="empty-state">
+        {review.error ? (
+          <>
+            <p role="alert">{review.error}</p>
+            <button type="button" className="btn" onClick={onBack}>
+              Ver partidas
+            </button>
+          </>
+        ) : (
+          <p>Carregando revisão...</p>
         )}
-      </section>
+      </div>
     );
   }
 
-  const currentPly = plyIndex >= 0 ? review.plies[plyIndex] : null;
-  const currentFen = currentPly
-    ? currentPly.fen_after
-    : (review.plies[0]?.fen_before ?? INITIAL_FEN);
-  const currentWhiteEp = currentPly?.review?.white_ep_after ?? 0.5;
-  const bestMoveArrow =
-    currentPly?.review && ARROW_CLASSES.has(currentPly.review.class)
-      ? currentPly.review.best_uci
-      : null;
+  const title = data.opening?.name ?? `${data.white} vs ${data.black}`;
+  const evaluation = position.ply ? position.ply.eval_after : data.initial_eval;
+  const clocks = clocksAt(data.plies, ply, initialClockMs(data.time_control));
+  // Depois do último lance a partida acabou: ninguém está na vez.
+  const turn = ply < review.total ? sideToMove(position.fen) : null;
+
+  const playerBar = (color: Color) => {
+    const white = color === "White";
+    return (
+      <PlayerBar
+        color={color}
+        name={white ? data.white : data.black}
+        rating={white ? data.white_elo : data.black_elo}
+        isUser={data.user_color === color}
+        captured={position.captured[color]}
+        advantage={white ? position.advantage : -position.advantage}
+        clockMs={clocks[color]}
+        isTurn={turn === color}
+      />
+    );
+  };
 
   return (
-    <section className="screen">
-      <div className="toolbar">
-        <div className="toolbar-actions">
-          <button type="button" className="btn" onClick={onBack}>
-            ← Voltar
-          </button>
-          <h2>
-            {review.white} vs {review.black} ({review.result})
-          </h2>
+    <div className="review">
+      <div className="review-stage">
+        {playerBar(flipped ? "White" : "Black")}
+        <div className="review-stage__board-row">
+          <EvalBar value={evaluation} flipped={flipped} />
+          <Board fen={position.fen} ply={position.ply} flipped={flipped} />
         </div>
-
-        <div className="toolbar-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              setOrientation((o) => (o === "white" ? "black" : "white"))
-            }
-          >
-            Inverter tabuleiro
-          </button>
-          {!review.analysed && !analysing && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleAnalyse()}
-            >
-              Analisar partida
-            </button>
-          )}
-          {analysing && (
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => void handleCancel()}
-            >
-              Cancelar análise
-            </button>
-          )}
-        </div>
+        {playerBar(flipped ? "Black" : "White")}
       </div>
-
-      {error && (
-        <div role="alert" className="banner banner-error">
-          {error}
-        </div>
-      )}
-
-      {analysing && (
-        <div className="banner banner-info" role="status">
-          Analisando com Stockfish...{" "}
-          {progress ? `${progress.done} / ${progress.total}` : "iniciando"}
-        </div>
-      )}
-
-      <div className="review-layout">
-        <div className="board-column">
-          <div className="board-with-eval">
-            <EvalBar whiteEp={currentWhiteEp} />
-            <ChessBoard
-              fen={currentFen}
-              orientation={orientation}
-              lastMoveUci={currentPly?.uci ?? null}
-              bestMoveUci={bestMoveArrow}
-            />
+      <aside className="review-panel" aria-label="Painel de análise">
+        <header className="review-panel__header">
+          <div className="review-panel__eyebrow">Revisão da partida</div>
+          <h1 className="review-panel__title" title={title}>
+            {title}
+          </h1>
+          <div className="review-panel__meta">
+            {[formatTimeControl(data.time_control), formatDate(data.date), data.result]
+              .filter(Boolean)
+              .join(" · ")}
           </div>
+        </header>
 
-          <div className="nav-controls">
-            <button
-              type="button"
-              className="btn"
-              onClick={goFirst}
-              aria-label="Início"
-            >
-              ⏮
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={goPrev}
-              aria-label="Anterior"
-            >
-              ◀
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={goNext}
-              aria-label="Próximo"
-            >
-              ▶
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={goLast}
-              aria-label="Fim"
-            >
-              ⏭
-            </button>
-          </div>
-        </div>
+        <MoveCard
+          ply={position.ply}
+          value={evaluation}
+          accuracyWhite={data.accuracy_white}
+          accuracyBlack={data.accuracy_black}
+        />
+        <MoveTable plies={data.plies} current={ply} onSelect={review.goTo} />
 
-        <div className="sidebar-column">
-          {review.analysed && (
-            <div className="card accuracy-card">
-              <div>
-                <span className="muted">Brancas:</span>{" "}
-                <strong>{review.accuracy_white?.toFixed(1)}%</strong>
-              </div>
-              <div>
-                <span className="muted">Pretas:</span>{" "}
-                <strong>{review.accuracy_black?.toFixed(1)}%</strong>
-              </div>
-            </div>
+        <footer className="review-panel__footer">
+          {review.error && (
+            <p role="alert" className="review-panel__error">
+              {review.error}
+            </p>
           )}
-
-          <EvalChart
-            plies={review.plies}
-            selectedIndex={plyIndex}
-            onSelectPly={setPlyIndex}
+          {review.total > 0 &&
+            (data.analysed ? (
+              <EvalChart
+                plies={data.plies}
+                initialEval={data.initial_eval}
+                current={ply}
+                onSelect={review.goTo}
+              />
+            ) : (
+              <AnalysisBox analysis={review.analysis} resultPending={review.resultPending} />
+            ))}
+          <ReviewControls
+            atStart={ply === 0}
+            atEnd={ply === review.total}
+            onFirst={review.first}
+            onPrevious={review.previous}
+            onNext={review.next}
+            onLast={review.last}
+            onFlip={review.flip}
+            pgn={data.pgn}
           />
-
-          <ul className="move-list">
-            {review.plies.map((ply, idx) => {
-              const clock = formatClock(ply.clock_ms);
-              const moveNum = Math.ceil(ply.number / 2);
-              const prefix =
-                ply.color === "White" ? `${moveNum}.` : `${moveNum}...`;
-              const cls = ply.review?.class;
-              return (
-                <li key={ply.number}>
-                  <button
-                    type="button"
-                    className={`move-item ${
-                      idx === plyIndex ? "move-item-active" : ""
-                    }`}
-                    onClick={() => setPlyIndex(idx)}
-                  >
-                    <span className="move-san">
-                      {prefix} {ply.san}
-                    </span>
-                    {clock && <span className="move-clock">{clock}</span>}
-                    {cls && (
-                      <span className={`move-class class-${cls.toLowerCase()}`}>
-                        <span aria-hidden="true">{MOVE_CLASS_ICON[cls]}</span>{" "}
-                        <span>{MOVE_CLASS_LABEL[cls]}</span>
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      </div>
-    </section>
+        </footer>
+      </aside>
+    </div>
   );
 }

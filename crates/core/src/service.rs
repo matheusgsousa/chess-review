@@ -1,12 +1,14 @@
 //! Camada de aplicação (`AppService`): orquestra persistência, sincronização, análise e revisão.
 
-use crate::book::OpeningBook;
+use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{sync_recent, ChessComSource, SyncError};
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
 use crate::store::{import_pgn as store_import_pgn, GameRow, ImportReport, Store, StoreError};
 use shakmaty::fen::Fen;
+use shakmaty::san::SanPlus;
+use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Position};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -47,6 +49,35 @@ impl Default for Settings {
     }
 }
 
+/// Avaliação de uma posição sem depender de quem joga nela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PositionEval {
+    /// Centipeões: positivo = brancas melhores.
+    Cp { cp: i32 },
+    /// `moves` 0 = mate no tabuleiro.
+    Mate { winner: Color, moves: u32 },
+}
+
+impl PositionEval {
+    /// `score` é do ponto de vista de `turn`, que joga na posição.
+    fn from_score(score: Score, turn: Color) -> Self {
+        let opponent = match turn {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        match score {
+            Score::Cp(cp) => Self::Cp {
+                cp: if turn == Color::White { cp } else { -cp },
+            },
+            Score::Mate(n) => Self::Mate {
+                winner: if n > 0 { turn } else { opponent },
+                moves: n.unsigned_abs(),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PlyData {
     pub number: usize,
@@ -57,6 +88,10 @@ pub struct PlyData {
     pub fen_after: String,
     pub clock_ms: Option<u32>,
     pub review: Option<PlyReview>,
+    /// Avaliação depois do lance; `None` se a partida não foi analisada.
+    pub eval_after: Option<PositionEval>,
+    /// Melhor lance (SAN) na posição ANTES deste lance.
+    pub best_san: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -66,14 +101,22 @@ pub struct ReviewPayload {
     pub black: String,
     pub white_elo: Option<u32>,
     pub black_elo: Option<u32>,
+    /// Cor do usuário configurado; `None` sem usuário ou se ele não jogou a partida.
+    pub user_color: Option<Color>,
     pub result: String,
     pub date: Option<String>,
     pub link: Option<String>,
     pub time_control: Option<String>,
+    /// `None` se a partida não chega ao fim de nenhuma linha conhecida.
+    pub opening: Option<Opening>,
     pub analysed: bool,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
+    /// Avaliação da posição inicial; `None` se a partida não foi analisada.
+    pub initial_eval: Option<PositionEval>,
     pub plies: Vec<PlyData>,
+    /// PGN salvo, sem alteração.
+    pub pgn: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -196,13 +239,13 @@ impl<'a> AppService<'a> {
     }
 
     pub fn get_review(&self, game_id: i64) -> Result<ReviewPayload, ServiceError> {
-        let game = self.load_game(game_id)?;
+        let (game, pgn) = self.load_game(game_id)?;
         let expected = game.moves.len() + 1;
         let evals = self
             .store
             .get_analysis(game_id)?
             .filter(|e| e.len() == expected);
-        self.build_review_payload(game_id, &game, evals.as_deref())
+        self.build_review_payload(game_id, &game, pgn, evals.as_deref())
     }
 
     pub fn analyse_game(
@@ -212,14 +255,14 @@ impl<'a> AppService<'a> {
         cancel: Arc<AtomicBool>,
         mut on_progress: impl FnMut(usize, usize),
     ) -> Result<ReviewPayload, ServiceError> {
-        let game = self.load_game(game_id)?;
+        let (game, pgn) = self.load_game(game_id)?;
         let fens = collect_fens(&game);
         let total = fens.len();
 
         let existing = self.store.get_analysis(game_id)?;
         if let Some(ref evals) = existing {
             if evals.len() == total {
-                return self.build_review_payload(game_id, &game, Some(evals));
+                return self.build_review_payload(game_id, &game, pgn, Some(evals));
             }
         }
 
@@ -240,10 +283,11 @@ impl<'a> AppService<'a> {
         }
 
         self.store.save_analysis(game_id, &evals)?;
-        self.build_review_payload(game_id, &game, Some(&evals))
+        self.build_review_payload(game_id, &game, pgn, Some(&evals))
     }
 
-    fn load_game(&self, game_id: i64) -> Result<Game, ServiceError> {
+    /// Partida e o PGN de onde ela saiu.
+    fn load_game(&self, game_id: i64) -> Result<(Game, String), ServiceError> {
         let pgn = self
             .store
             .game_pgn(game_id)?
@@ -252,13 +296,14 @@ impl<'a> AppService<'a> {
         if games.is_empty() {
             return Err(ServiceError::NotFound(game_id));
         }
-        Ok(games.remove(0))
+        Ok((games.remove(0), pgn))
     }
 
     fn build_review_payload(
         &self,
         game_id: i64,
         game: &Game,
+        pgn: String,
         evals: Option<&[Analysis]>,
     ) -> Result<ReviewPayload, ServiceError> {
         let review = evals.map(|e| classify(game, e, self.book)).transpose()?;
@@ -270,6 +315,16 @@ impl<'a> AppService<'a> {
                 r.plies.into_iter().map(Some).collect::<Vec<_>>(),
             ),
             None => (false, None, None, vec![None; game.moves.len()]),
+        };
+
+        // `position_evals[i]` é a posição antes do lance `i`; a última é a final.
+        let position_evals: Vec<Option<PositionEval>> = match evals {
+            Some(evals) => collect_fens(game)
+                .iter()
+                .zip(evals)
+                .map(|(fen, eval)| Some(PositionEval::from_score(eval.score, turn_of(fen))))
+                .collect(),
+            None => vec![None; game.moves.len() + 1],
         };
 
         let plies = game
@@ -286,6 +341,8 @@ impl<'a> AppService<'a> {
                 fen_after: m.fen_after.clone(),
                 clock_ms: m.clock_ms,
                 review: rev,
+                eval_after: position_evals[i + 1],
+                best_san: evals.and_then(|e| san_of(&m.fen_before, &e[i].best_uci)),
             })
             .collect();
 
@@ -295,14 +352,30 @@ impl<'a> AppService<'a> {
             black: game.headers.black.clone(),
             white_elo: game.headers.white_elo,
             black_elo: game.headers.black_elo,
+            user_color: self.user_color(game)?,
             result: game.headers.result.clone(),
             date: game.headers.date.clone(),
             link: game.headers.link.clone(),
             time_control: game.headers.time_control.clone(),
+            opening: self.book.opening_of(game),
             analysed,
             accuracy_white,
             accuracy_black,
+            initial_eval: position_evals[0],
             plies,
+            pgn,
+        })
+    }
+
+    fn user_color(&self, game: &Game) -> Result<Option<Color>, ServiceError> {
+        let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
+        let is_user = |name: &str| !user.is_empty() && name.trim().to_lowercase() == user;
+        Ok(if is_user(&game.headers.white) {
+            Some(Color::White)
+        } else if is_user(&game.headers.black) {
+            Some(Color::Black)
+        } else {
+            None
         })
     }
 }
@@ -317,6 +390,28 @@ fn collect_fens(game: &Game) -> Vec<String> {
     fens
 }
 
+fn turn_of(fen: &str) -> Color {
+    if fen.split_whitespace().nth(1) == Some("b") {
+        Color::Black
+    } else {
+        Color::White
+    }
+}
+
+/// SAN de um lance UCI, com sufixo de xeque; `None` se vazio ou ilegal na posição.
+fn san_of(fen: &str, uci: &str) -> Option<String> {
+    let position = position_of(fen)?;
+    let mv = uci.parse::<UciMove>().ok()?.to_move(&position).ok()?;
+    Some(SanPlus::from_move(position, mv).to_string())
+}
+
+fn position_of(fen: &str) -> Option<Chess> {
+    fen.parse::<Fen>()
+        .ok()?
+        .into_position(CastlingMode::Standard)
+        .ok()
+}
+
 fn analyse_position(
     engine: &mut dyn Engine,
     fen: &str,
@@ -325,11 +420,7 @@ fn analyse_position(
     match engine.analyse(fen, limit) {
         Ok(a) => Ok(a),
         Err(EngineError::NoLegalMove) => {
-            let is_mate = fen
-                .parse::<Fen>()
-                .ok()
-                .and_then(|f| f.into_position::<Chess>(CastlingMode::Standard).ok())
-                .is_some_and(|p| p.is_checkmate());
+            let is_mate = position_of(fen).is_some_and(|p| p.is_checkmate());
             Ok(Analysis {
                 score: if is_mate {
                     Score::Mate(0)
