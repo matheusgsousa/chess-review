@@ -1,9 +1,15 @@
-//! Registro das análises em andamento: cancelamento, espera e bloqueio durante
-//! a instalação de uma atualização.
+//! Fila de análises: um motor por vez, para o lote e para os pedidos individuais.
 
-use std::collections::HashMap;
+use crate::book::OpeningBook;
+use crate::engine::Engine;
+use crate::service::{AppService, ServiceError, Settings};
+use crate::store::Store;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -123,5 +129,380 @@ impl Drop for RunningAnalysis {
             }
         }
         self.shared.changed.notify_all();
+    }
+}
+
+/// Abre o motor de uma partida. A mensagem de erro vai para a tela.
+pub type EngineFactory = Box<dyn Fn(&Settings) -> Result<Box<dyn Engine>, String> + Send>;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Running {
+    pub game_id: i64,
+    pub done: usize,
+    /// 0 até a primeira posição ficar pronta.
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct QueueSnapshot {
+    /// Cresce a cada mudança.
+    pub revision: u64,
+    pub running: Option<Running>,
+    /// Na ordem de execução.
+    pub queued: Vec<i64>,
+    /// O lote atual ou, até começar outro, o último que terminou.
+    pub batch: Option<Batch>,
+}
+
+/// Uma partida cancelada sai de `total`. O lote terminou quando `done` mais as
+/// falhas chegam a `total`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Batch {
+    pub total: usize,
+    pub done: usize,
+    pub failed: Vec<Failure>,
+}
+
+impl Batch {
+    fn is_over(&self) -> bool {
+        self.done + self.failed.len() >= self.total
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Failure {
+    pub game_id: i64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Outcome {
+    Finished,
+    Cancelled,
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Ended {
+    pub game_id: i64,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueEvent {
+    Progress {
+        game_id: i64,
+        done: usize,
+        total: usize,
+    },
+    Changed {
+        snapshot: QueueSnapshot,
+        /// Partida que acabou de sair da fila.
+        ended: Option<Ended>,
+    },
+}
+
+struct Item {
+    game_id: i64,
+    /// Conta no lote. Deixa de contar ao ser cancelada.
+    in_batch: bool,
+}
+
+struct Current {
+    item: Item,
+    done: usize,
+    total: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+struct QueueState {
+    revision: u64,
+    closed: bool,
+    current: Option<Current>,
+    queued: VecDeque<Item>,
+    batch: Option<Batch>,
+    /// Enviar com a trava presa mantém os eventos na ordem das mudanças; quem
+    /// os entrega é outra thread, sem a trava.
+    events: Sender<QueueEvent>,
+}
+
+impl Current {
+    /// Está na fila até ser cancelada, mesmo que a posição ainda não tenha terminado.
+    fn holds(&self, game_id: i64) -> bool {
+        self.item.game_id == game_id && !self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+impl QueueState {
+    fn snapshot(&self) -> QueueSnapshot {
+        QueueSnapshot {
+            revision: self.revision,
+            running: self.current.as_ref().map(|c| Running {
+                game_id: c.item.game_id,
+                done: c.done,
+                total: c.total,
+            }),
+            queued: self.queued.iter().map(|i| i.game_id).collect(),
+            batch: self.batch.clone(),
+        }
+    }
+
+    fn leave_batch(&mut self) {
+        if let Some(batch) = &mut self.batch {
+            batch.total -= 1;
+            if batch.total == 0 {
+                self.batch = None;
+            }
+        }
+    }
+
+    /// Conta o desfecho de uma partida do lote.
+    fn count_in_batch(&mut self, game_id: i64, outcome: &Outcome) {
+        let Some(batch) = &mut self.batch else { return };
+        match outcome {
+            Outcome::Finished => batch.done += 1,
+            Outcome::Failed { message } => batch.failed.push(Failure {
+                game_id,
+                message: message.clone(),
+            }),
+            Outcome::Cancelled => {}
+        }
+    }
+
+    fn changed(&mut self, ended: Option<Ended>) {
+        self.revision += 1;
+        let _ = self.events.send(QueueEvent::Changed {
+            snapshot: self.snapshot(),
+            ended,
+        });
+    }
+}
+
+/// Por que uma partida parou antes do fim.
+enum Stop {
+    /// Alguém ligou o `cancel` da partida.
+    Interrupted,
+    Failed(String),
+}
+
+impl From<ServiceError> for Stop {
+    fn from(err: ServiceError) -> Self {
+        match err {
+            ServiceError::Cancelled => Self::Interrupted,
+            err => Self::Failed(err.to_string()),
+        }
+    }
+}
+
+struct Queue {
+    state: Mutex<QueueState>,
+    /// Avisa que há trabalho novo ou que a partida atual terminou.
+    wake: Condvar,
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, QueueState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Dona de todas as análises. Ao ser solta, para a atual e espera o motor fechar.
+pub struct AnalysisQueue {
+    queue: Arc<Queue>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl AnalysisQueue {
+    /// Cria a thread que analisa. `on_event` é chamado fora da trava interna, na
+    /// ordem das mudanças.
+    pub fn start(
+        db_path: PathBuf,
+        engine: EngineFactory,
+        on_event: impl Fn(QueueEvent) + Send + 'static,
+    ) -> Self {
+        let (events, inbox) = channel();
+        std::thread::spawn(move || inbox.into_iter().for_each(on_event));
+        let queue = Arc::new(Queue {
+            state: Mutex::new(QueueState {
+                revision: 0,
+                closed: false,
+                current: None,
+                queued: VecDeque::new(),
+                batch: None,
+                events,
+            }),
+            wake: Condvar::new(),
+        });
+        let worker = {
+            let queue = queue.clone();
+            std::thread::spawn(move || queue.work(&db_path, &engine))
+        };
+        Self {
+            queue,
+            worker: Some(worker),
+        }
+    }
+
+    pub fn enqueue(&self, game_ids: &[i64], _urgent: bool) -> Result<(), AnalysisError> {
+        let mut state = self.queue.lock();
+        let mut known: HashSet<i64> = state.queued.iter().map(|i| i.game_id).collect();
+        for &game_id in game_ids {
+            let is_current = state.current.as_ref().is_some_and(|c| c.holds(game_id));
+            if !is_current && known.insert(game_id) {
+                if state.batch.as_ref().is_none_or(Batch::is_over) {
+                    state.batch = Some(Batch::default());
+                }
+                if let Some(batch) = &mut state.batch {
+                    batch.total += 1;
+                }
+                state.queued.push_back(Item {
+                    game_id,
+                    in_batch: true,
+                });
+            }
+        }
+        state.changed(None);
+        self.queue.wake.notify_all();
+        Ok(())
+    }
+
+    /// Tira a partida da fila. A atual sai quando a posição em andamento terminar
+    /// e for salva.
+    pub fn cancel(&self, game_id: i64) {
+        let mut state = self.queue.lock();
+        let item = match &mut state.current {
+            Some(current) if current.holds(game_id) => {
+                current.cancel.store(true, Ordering::Relaxed);
+                let in_batch = std::mem::take(&mut current.item.in_batch);
+                if in_batch {
+                    state.leave_batch();
+                }
+                state.changed(None);
+                return;
+            }
+            _ => match state.queued.iter().position(|i| i.game_id == game_id) {
+                Some(position) => state.queued.remove(position),
+                None => None,
+            },
+        };
+        if let Some(item) = item {
+            if item.in_batch {
+                state.leave_batch();
+            }
+            state.changed(Some(Ended {
+                game_id,
+                outcome: Outcome::Cancelled,
+            }));
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        let mut state = self.queue.lock();
+        state.queued.clear();
+        state.batch = None;
+        if let Some(current) = &mut state.current {
+            current.cancel.store(true, Ordering::Relaxed);
+            current.item.in_batch = false;
+        }
+        state.changed(None);
+    }
+
+    pub fn snapshot(&self) -> QueueSnapshot {
+        self.queue.lock().snapshot()
+    }
+
+    /// Em andamento ou na fila.
+    pub fn is_running(&self) -> bool {
+        let state = self.queue.lock();
+        state.current.is_some() || !state.queued.is_empty()
+    }
+}
+
+impl Drop for AnalysisQueue {
+    fn drop(&mut self) {
+        {
+            let mut state = self.queue.lock();
+            state.closed = true;
+            if let Some(current) = &state.current {
+                current.cancel.store(true, Ordering::Relaxed);
+            }
+            self.queue.wake.notify_all();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Queue {
+    fn work(&self, db_path: &Path, engine: &EngineFactory) {
+        while let Some((game_id, cancel)) = self.next() {
+            // O motor já fechou quando `analyse` volta: só então a vez passa.
+            let outcome = match self.analyse(game_id, cancel, db_path, engine) {
+                Ok(()) => Outcome::Finished,
+                Err(Stop::Interrupted) => Outcome::Cancelled,
+                Err(Stop::Failed(message)) => Outcome::Failed { message },
+            };
+            let mut state = self.lock();
+            if state.current.take().is_some_and(|c| c.item.in_batch) {
+                state.count_in_batch(game_id, &outcome);
+            }
+            state.changed(Some(Ended { game_id, outcome }));
+            self.wake.notify_all();
+        }
+    }
+
+    /// Espera a próxima partida e a torna a atual; `None` ao encerrar.
+    fn next(&self) -> Option<(i64, Arc<AtomicBool>)> {
+        let mut state = self
+            .wake
+            .wait_while(self.lock(), |s| !s.closed && s.queued.is_empty())
+            .unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return None;
+        }
+        let item = state.queued.pop_front()?;
+        let game_id = item.game_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.current = Some(Current {
+            item,
+            done: 0,
+            total: 0,
+            cancel: cancel.clone(),
+        });
+        state.changed(None);
+        Some((game_id, cancel))
+    }
+
+    fn analyse(
+        &self,
+        game_id: i64,
+        cancel: Arc<AtomicBool>,
+        db_path: &Path,
+        engine: &EngineFactory,
+    ) -> Result<(), Stop> {
+        let store = Store::open(db_path).map_err(ServiceError::from)?;
+        let book = OpeningBook::empty();
+        let service = AppService::new(&store, &book);
+        let settings = service.get_settings()?;
+        let mut engine = engine(&settings).map_err(Stop::Failed)?;
+        service.analyse_game(game_id, engine.as_mut(), cancel, |done, total| {
+            self.progress(game_id, done, total)
+        })?;
+        Ok(())
+    }
+
+    fn progress(&self, game_id: i64, done: usize, total: usize) {
+        let mut state = self.lock();
+        if let Some(current) = &mut state.current {
+            current.done = done;
+            current.total = total;
+        }
+        let _ = state.events.send(QueueEvent::Progress {
+            game_id,
+            done,
+            total,
+        });
     }
 }

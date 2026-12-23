@@ -1,88 +1,320 @@
-use chess_review_core::analyses::{AnalysisError, AnalysisRegistry};
-use std::sync::atomic::Ordering;
+//! Fila de análises com motor falso e banco em arquivo. O motor só anda quando o
+//! teste manda (`Rig::play`), então nenhuma ordem depende de tempo.
+
+use chess_review_core::analyses::{AnalysisQueue, Ended, Outcome, QueueEvent, QueueSnapshot};
+use chess_review_core::book::OpeningBook;
+use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
+use chess_review_core::service::AppService;
+use chess_review_core::store::Store;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const SHORT: Duration = Duration::from_millis(50);
-const LONG: Duration = Duration::from_secs(10);
+/// Só estoura se a fila travar.
+const LONG: Duration = Duration::from_secs(20);
 
-#[test]
-fn acompanha_todas_as_analises_da_mesma_partida() {
-    let registry = AnalysisRegistry::default();
-    assert!(!registry.is_running());
+/// Cada partida tem 2 meios-lances: 3 posições.
+const POSITIONS: usize = 3;
 
-    let first = registry.begin(1).unwrap();
-    let second = registry.begin(1).unwrap();
-    let other = registry.begin(2).unwrap();
-    registry.cancel(1);
-    assert!(first.cancel_flag().load(Ordering::Relaxed));
-    assert!(second.cancel_flag().load(Ordering::Relaxed));
-    assert!(!other.cancel_flag().load(Ordering::Relaxed));
-
-    drop(second);
-    drop(other);
-    assert!(registry.is_running());
-    drop(first);
-    assert!(!registry.is_running());
+enum Step {
+    Ok,
 }
 
-#[test]
-fn parar_cancela_espera_o_fim_e_recusa_novas_ate_liberar() {
-    let registry = AnalysisRegistry::default();
-    let running = registry.begin(1).unwrap();
-    let worker = std::thread::spawn(move || {
-        while !running.cancel_flag().load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(1));
+#[derive(Default)]
+struct Engines {
+    open: AtomicUsize,
+    max_open: AtomicUsize,
+    opened: AtomicUsize,
+}
+
+struct FakeEngine {
+    engines: Arc<Engines>,
+    started: Sender<()>,
+    steps: Arc<Mutex<Receiver<Step>>>,
+}
+
+impl Engine for FakeEngine {
+    fn analyse(&mut self, _fen: &str, _limit: Limit) -> Result<Analysis, EngineError> {
+        self.started.send(()).unwrap();
+        let step = self.steps.lock().unwrap_or_else(|e| e.into_inner()).recv();
+        match step.map_err(|_| EngineError::Died)? {
+            Step::Ok => Ok(Analysis {
+                score: Score::Cp(0),
+                best_uci: "e2e4".to_string(),
+                pv: vec![],
+                depth: 1,
+            }),
         }
-    });
-
-    registry.stop_all(LONG).unwrap();
-
-    assert!(!registry.is_running());
-    worker.join().unwrap();
-    let refused = registry.begin(2).err().unwrap();
-    assert_eq!(refused, AnalysisError::UpdateInProgress);
-    assert_eq!(
-        refused.to_string(),
-        "há uma atualização do aplicativo em andamento"
-    );
-
-    registry.allow_new();
-    assert!(registry.begin(2).is_ok());
+    }
 }
 
-#[test]
-fn se_a_analise_nao_para_a_tempo_novas_continuam_permitidas() {
-    let registry = AnalysisRegistry::default();
-    let _stuck = registry.begin(1).unwrap();
-
-    assert_eq!(
-        registry.stop_all(SHORT),
-        Err(AnalysisError::StillRunning(SHORT))
-    );
-
-    assert!(registry.begin(2).is_ok());
+impl Drop for FakeEngine {
+    fn drop(&mut self) {
+        self.engines.open.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
-#[test]
-fn liberar_durante_a_espera_interrompe_a_parada_e_nao_religa_o_bloqueio() {
-    let registry = AnalysisRegistry::default();
-    let running = registry.begin(1).unwrap();
-    let flag = running.cancel_flag();
-    let waiting = {
-        let registry = registry.clone();
-        std::thread::spawn(move || registry.stop_all(LONG))
-    };
-    while !flag.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(1));
+struct Rig {
+    // Primeiro: solta o motor preso antes de a fila esperar a thread dela.
+    steps: Option<Sender<Step>>,
+    queue: AnalysisQueue,
+    events: Receiver<QueueEvent>,
+    started: Receiver<()>,
+    engines: Arc<Engines>,
+    db_path: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.steps = None;
+    }
+}
+
+impl Rig {
+    /// Banco com as partidas de id 1 a `games`.
+    fn new(games: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("chess.db");
+        let store = Store::open(&db_path).unwrap();
+        let book = OpeningBook::empty();
+        for n in 1..=games {
+            let pgn = format!(
+                "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[Link \"https://exemplo.test/{n}\"]\n\n1. e4 e5 *\n"
+            );
+            AppService::new(&store, &book).import_pgn(&pgn).unwrap();
+        }
+        let engines = Arc::new(Engines::default());
+        let (started_tx, started) = channel();
+        let (steps, steps_rx) = channel();
+        let steps_rx = Arc::new(Mutex::new(steps_rx));
+        let (events_tx, events) = channel();
+        let factory = {
+            let engines = engines.clone();
+            Box::new(move |_: &_| {
+                let open = engines.open.fetch_add(1, Ordering::SeqCst) + 1;
+                engines.max_open.fetch_max(open, Ordering::SeqCst);
+                engines.opened.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(FakeEngine {
+                    engines: engines.clone(),
+                    started: started_tx.clone(),
+                    steps: steps_rx.clone(),
+                }) as Box<dyn Engine>)
+            })
+        };
+        let queue = AnalysisQueue::start(db_path.clone(), factory, move |event| {
+            let _ = events_tx.send(event);
+        });
+        Self {
+            steps: Some(steps),
+            queue,
+            events,
+            started,
+            engines,
+            db_path,
+            _dir: dir,
+        }
     }
 
-    // A tela foi recarregada: a análise ainda não terminou.
-    registry.allow_new();
+    /// Espera o motor receber uma posição, que fica presa até `play`.
+    fn wait_position(&self) {
+        self.started.recv_timeout(LONG).expect("motor parado");
+    }
 
-    assert_eq!(
-        waiting.join().unwrap(),
-        Err(AnalysisError::UpdateInterrupted)
-    );
-    drop(running);
-    assert!(registry.begin(2).is_ok());
+    fn play(&self, step: Step) {
+        self.steps.as_ref().unwrap().send(step).unwrap();
+    }
+
+    /// Deixa passar as próximas `n` posições.
+    fn play_ok(&self, n: usize) {
+        for _ in 0..n {
+            self.play(Step::Ok);
+        }
+    }
+
+    /// Próxima mudança que atende a `wanted`, com o que terminou nela.
+    fn until(
+        &self,
+        mut wanted: impl FnMut(&QueueSnapshot, Option<&Ended>) -> bool,
+    ) -> (QueueSnapshot, Option<Ended>) {
+        loop {
+            match self.events.recv_timeout(LONG).expect("fila parada") {
+                QueueEvent::Changed { snapshot, ended } if wanted(&snapshot, ended.as_ref()) => {
+                    return (snapshot, ended)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn next_ended(&self) -> (i64, Outcome) {
+        let (_, ended) = self.until(|_, ended| ended.is_some());
+        let ended = ended.unwrap();
+        (ended.game_id, ended.outcome)
+    }
+
+    fn running(&self) -> Option<i64> {
+        self.queue.snapshot().running.map(|r| r.game_id)
+    }
+
+    fn saved_positions(&self, game_id: i64) -> usize {
+        let store = Store::open(&self.db_path).unwrap();
+        store.get_analysis(game_id).unwrap().map_or(0, |e| e.len())
+    }
+}
+
+#[test]
+fn analisa_na_ordem_do_pedido_com_um_motor_por_vez() {
+    let rig = Rig::new(3);
+    rig.play_ok(3 * POSITIONS);
+
+    rig.queue.enqueue(&[3, 1, 2], false).unwrap();
+
+    for id in [3, 1, 2] {
+        assert_eq!(rig.next_ended(), (id, Outcome::Finished));
+        assert_eq!(rig.saved_positions(id), POSITIONS);
+    }
+    assert_eq!(rig.engines.opened.load(Ordering::SeqCst), 3);
+    assert_eq!(rig.engines.max_open.load(Ordering::SeqCst), 1);
+    assert!(!rig.queue.is_running());
+}
+
+#[test]
+fn pedir_o_que_ja_esta_na_fila_nao_duplica() {
+    let rig = Rig::new(2);
+    rig.queue.enqueue(&[1, 2, 2], false).unwrap();
+    rig.wait_position();
+
+    rig.queue.enqueue(&[2, 1], false).unwrap();
+
+    let snapshot = rig.queue.snapshot();
+    assert_eq!(snapshot.running.unwrap().game_id, 1);
+    assert_eq!(snapshot.queued, [2]);
+}
+
+#[test]
+fn cancelar_na_fila_tira_so_aquela_partida() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+    rig.wait_position();
+
+    rig.queue.cancel(2);
+
+    assert_eq!(rig.next_ended(), (2, Outcome::Cancelled));
+    assert_eq!(rig.running(), Some(1));
+    rig.play_ok(2 * POSITIONS);
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (3, Outcome::Finished));
+    assert_eq!(rig.saved_positions(2), 0);
+}
+
+#[test]
+fn cancelar_a_atual_salva_o_que_foi_feito_e_passa_a_proxima() {
+    let rig = Rig::new(2);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.play_ok(1);
+    rig.wait_position();
+
+    rig.queue.cancel(1);
+    rig.play_ok(1);
+
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert_eq!(rig.saved_positions(1), 2);
+    rig.play_ok(POSITIONS);
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+
+    // Pedida de novo, continua de onde parou.
+    rig.play_ok(1);
+    rig.queue.enqueue(&[1], false).unwrap();
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.saved_positions(1), POSITIONS);
+}
+
+#[test]
+fn cancelar_tudo_esvazia_a_fila_e_fecha_o_motor() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+    rig.wait_position();
+
+    rig.queue.cancel_all();
+    assert!(rig.queue.snapshot().queued.is_empty());
+    rig.play_ok(1);
+
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert_eq!(rig.engines.open.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.saved_positions(1), 1);
+    assert!(!rig.queue.is_running());
+}
+
+#[test]
+fn o_lote_conta_o_que_fez_e_o_cancelado_sai_do_total() {
+    let rig = Rig::new(4);
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+    rig.wait_position();
+    let batch = || {
+        let batch = rig.queue.snapshot().batch.unwrap();
+        (batch.done, batch.total)
+    };
+    assert_eq!(batch(), (0, 3));
+
+    // Um segundo pedido durante o lote soma a ele.
+    rig.queue.enqueue(&[4], false).unwrap();
+    assert_eq!(batch(), (0, 4));
+    rig.queue.cancel(3);
+    assert_eq!(batch(), (0, 3));
+    rig.queue.cancel(1);
+    assert_eq!(batch(), (0, 2));
+    rig.play_ok(1 + 2 * POSITIONS);
+    rig.until(|s, _| s.running.is_none() && s.queued.is_empty());
+    // Terminado, o total fica à vista até o próximo lote.
+    assert_eq!(batch(), (2, 2));
+
+    rig.play_ok(POSITIONS - 1);
+    rig.queue.enqueue(&[1], false).unwrap();
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(batch(), (1, 1));
+}
+
+#[test]
+fn cancelar_a_ultima_posicao_do_lote_nao_deixa_nada_pendente() {
+    let rig = Rig::new(1);
+    rig.play_ok(POSITIONS - 1);
+    rig.queue.enqueue(&[1], false).unwrap();
+    for _ in 0..POSITIONS {
+        rig.wait_position();
+    }
+
+    rig.queue.cancel(1);
+    rig.play_ok(1);
+
+    // A última posição já estava no motor: a análise ficou completa.
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.saved_positions(1), POSITIONS);
+    let snapshot = rig.queue.snapshot();
+    assert_eq!(snapshot.running, None);
+    assert_eq!(snapshot.batch, None);
+}
+
+#[test]
+fn pedir_de_novo_enquanto_o_cancelamento_nao_termina_volta_para_a_fila() {
+    let rig = Rig::new(1);
+    rig.queue.enqueue(&[1], false).unwrap();
+    rig.wait_position();
+    rig.queue.cancel(1);
+
+    rig.queue.enqueue(&[1], false).unwrap();
+    assert_eq!(rig.queue.snapshot().queued, [1]);
+    // Cancelar outra vez vale para o pedido novo.
+    rig.queue.cancel(1);
+    assert!(rig.queue.snapshot().queued.is_empty());
+    rig.queue.enqueue(&[1], false).unwrap();
+
+    rig.play_ok(POSITIONS);
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.queue.snapshot().batch.unwrap().done, 1);
 }
