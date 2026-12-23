@@ -286,11 +286,11 @@ fn analyse_game_caches_and_reports_progress() {
     let mut engine = FakeEngine::ok();
     let mut progress = Vec::new();
     let cancel = Arc::new(AtomicBool::new(false));
-    let payload = svc
-        .analyse_game(id, &mut engine, cancel.clone(), |done, total| {
-            progress.push((done, total));
-        })
-        .unwrap();
+    svc.analyse_game(id, &mut engine, cancel.clone(), |done, total| {
+        progress.push((done, total));
+    })
+    .unwrap();
+    let payload = svc.get_review(id).unwrap();
 
     assert!(payload.analysed);
     assert_eq!(engine.calls, 6); // 5 lances + 1 posição final
@@ -302,11 +302,11 @@ fn analyse_game_caches_and_reports_progress() {
     assert!(payload.plies.iter().all(|p| p.review.is_some()));
 
     // Segunda chamada usa o cache sem invocar o motor
-    let payload2 = svc
-        .analyse_game(id, &mut engine, cancel, |_, _| {
-            panic!("não deve reportar progresso do cache")
-        })
-        .unwrap();
+    svc.analyse_game(id, &mut engine, cancel, |_, _| {
+        panic!("não deve reportar progresso do cache")
+    })
+    .unwrap();
+    let payload2 = svc.get_review(id).unwrap();
     assert_eq!(engine.calls, 6);
     assert_eq!(payload, payload2);
 }
@@ -650,9 +650,9 @@ fn partida_analisada_antes_da_p8_abre_completa_sem_motor() {
     );
 
     let mut engine = FakeEngine::ok();
-    let again = svc
-        .analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {})
+    svc.analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {})
         .unwrap();
+    let again = svc.get_review(id).unwrap();
     assert_eq!(engine.calls, 0);
     assert_eq!(again, review);
 }

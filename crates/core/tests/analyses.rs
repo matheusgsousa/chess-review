@@ -1,7 +1,9 @@
 //! Fila de análises com motor falso e banco em arquivo. O motor só anda quando o
 //! teste manda (`Rig::play`), então nenhuma ordem depende de tempo.
 
-use chess_review_core::analyses::{AnalysisQueue, Ended, Outcome, QueueEvent, QueueSnapshot};
+use chess_review_core::analyses::{
+    AnalysisError, AnalysisQueue, Ended, Outcome, QueueEvent, QueueSnapshot,
+};
 use chess_review_core::book::OpeningBook;
 use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
 use chess_review_core::service::AppService;
@@ -521,4 +523,112 @@ fn tres_falhas_seguidas_param_o_lote_e_sucesso_zera_a_contagem() {
     assert!(snapshot.queued.is_empty());
     assert!(!rig.queue.is_running());
     assert_eq!(rig.saved_positions(6), 0);
+}
+
+#[test]
+fn parar_pausa_a_fila_espera_o_fim_salva_e_retoma_ao_liberar() {
+    let rig = Rig::new(2);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.play_ok(1);
+    rig.wait_position();
+
+    std::thread::scope(|s| {
+        let waiting = s.spawn(|| rig.queue.stop_all(LONG));
+        while rig.queue.enqueue(&[1], false) != Err(AnalysisError::UpdateInProgress) {
+            std::thread::yield_now();
+        }
+        rig.play_ok(1);
+        waiting.join().unwrap().unwrap();
+    });
+
+    assert_eq!(rig.engines.open.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.saved_positions(1), 2);
+    let paused = rig.queue.snapshot();
+    assert_eq!(paused.running, None);
+    assert_eq!(paused.queued, [1, 2]);
+    assert_eq!(
+        rig.queue.enqueue(&[2], false),
+        Err(AnalysisError::UpdateInProgress)
+    );
+
+    rig.queue.allow_new();
+    rig.play_ok(1 + POSITIONS);
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    assert_eq!(paused.ms_per_position, None);
+}
+
+#[test]
+fn se_a_analise_nao_para_a_tempo_novas_continuam_permitidas() {
+    let rig = Rig::new(2);
+    rig.queue.enqueue(&[1], false).unwrap();
+    rig.wait_position();
+
+    let short = Duration::from_millis(20);
+    assert_eq!(
+        rig.queue.stop_all(short),
+        Err(AnalysisError::StillRunning(short))
+    );
+
+    rig.queue.enqueue(&[2], false).unwrap();
+    rig.play_ok(2 * POSITIONS);
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+}
+
+#[test]
+fn liberar_durante_a_espera_interrompe_a_parada_e_retoma_a_fila() {
+    let rig = Rig::new(2);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+
+    let result = std::thread::scope(|s| {
+        let waiting = s.spawn(|| rig.queue.stop_all(LONG));
+        while rig.queue.enqueue(&[1], false) != Err(AnalysisError::UpdateInProgress) {
+            std::thread::yield_now();
+        }
+        rig.queue.allow_new();
+        waiting.join().unwrap()
+    });
+
+    assert_eq!(result, Err(AnalysisError::UpdateInterrupted));
+    rig.play_ok(2 * POSITIONS);
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+}
+
+#[test]
+fn ritmo_medido_vale_para_mesma_profundidade_e_threads_e_invalida_ao_mudar() {
+    let rig = Rig::new(1);
+    let store = Store::open(&rig.db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    // 19 meios-lances = 20 posições.
+    let long_pgn = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[Link \"https://exemplo.test/longa\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 5. d3 d6 6. c3 a6 7. Bb3 Ba7 8. Nbd2 O-O 9. h3 h6 10. Re1 *\n";
+    svc.import_pgn(long_pgn).unwrap();
+
+    // Partida curta (3 posições) não grava ritmo.
+    rig.play_ok(POSITIONS);
+    rig.queue.enqueue(&[1], false).unwrap();
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.queue.snapshot().ms_per_position, None);
+
+    // Partida com 20 posições grava o ritmo.
+    rig.play_ok(20);
+    rig.queue.enqueue(&[2], false).unwrap();
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    let pace = rig.queue.snapshot().ms_per_position;
+    assert!(pace.is_some_and(|ms| ms >= 1));
+
+    // Mudar profundidade ou threads invalida a leitura.
+    let mut settings = svc.get_settings().unwrap();
+    let orig_depth = settings.depth;
+    settings.depth = orig_depth + 1;
+    svc.save_settings(&settings).unwrap();
+    assert_eq!(rig.queue.snapshot().ms_per_position, None);
+
+    settings.depth = orig_depth;
+    svc.save_settings(&settings).unwrap();
+    assert_eq!(rig.queue.snapshot().ms_per_position, pace);
 }

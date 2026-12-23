@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AnalysisError {
@@ -152,6 +152,7 @@ pub struct QueueSnapshot {
     pub queued: Vec<i64>,
     /// O lote atual ou, até começar outro, o último que terminou.
     pub batch: Option<Batch>,
+    pub ms_per_position: Option<u32>,
     pub stopped: Option<String>,
 }
 
@@ -222,9 +223,11 @@ struct Current {
 struct QueueState {
     revision: u64,
     closed: bool,
+    paused: bool,
     current: Option<Current>,
     queued: VecDeque<Item>,
     batch: Option<Batch>,
+    ms_per_position: Option<u32>,
     stopped: Option<String>,
     consecutive_failures: usize,
     /// Enviar com a trava presa mantém os eventos na ordem das mudanças; quem
@@ -250,6 +253,7 @@ impl QueueState {
             }),
             queued: self.queued.iter().map(|i| i.game_id).collect(),
             batch: self.batch.clone(),
+            ms_per_position: self.ms_per_position,
             stopped: self.stopped.clone(),
         }
     }
@@ -325,6 +329,7 @@ impl Queue {
 
 /// Dona de todas as análises. Ao ser solta, para a atual e espera o motor fechar.
 pub struct AnalysisQueue {
+    db_path: PathBuf,
     queue: Arc<Queue>,
     worker: Option<JoinHandle<()>>,
 }
@@ -339,13 +344,16 @@ impl AnalysisQueue {
     ) -> Self {
         let (events, inbox) = channel();
         std::thread::spawn(move || inbox.into_iter().for_each(on_event));
+        let ms_per_position = read_ms_per_position(&db_path);
         let queue = Arc::new(Queue {
             state: Mutex::new(QueueState {
                 revision: 0,
                 closed: false,
+                paused: false,
                 current: None,
                 queued: VecDeque::new(),
                 batch: None,
+                ms_per_position,
                 stopped: None,
                 consecutive_failures: 0,
                 events,
@@ -354,9 +362,11 @@ impl AnalysisQueue {
         });
         let worker = {
             let queue = queue.clone();
+            let db_path = db_path.clone();
             std::thread::spawn(move || queue.work(&db_path, &engine))
         };
         Self {
+            db_path,
             queue,
             worker: Some(worker),
         }
@@ -364,6 +374,9 @@ impl AnalysisQueue {
 
     pub fn enqueue(&self, game_ids: &[i64], urgent: bool) -> Result<(), AnalysisError> {
         let mut state = self.queue.lock();
+        if state.paused {
+            return Err(AnalysisError::UpdateInProgress);
+        }
         state.stopped = None;
         if urgent {
             for &game_id in game_ids {
@@ -445,7 +458,7 @@ impl AnalysisQueue {
             }
             if item.urgent && !state.queued.iter().any(|i| i.urgent) {
                 if let Some(current) = &state.current {
-                    if !current.cancelled && !state.closed {
+                    if !current.cancelled && !state.closed && !state.paused {
                         current.stop_flag.store(false, Ordering::Relaxed);
                     }
                 }
@@ -472,13 +485,58 @@ impl AnalysisQueue {
     }
 
     pub fn snapshot(&self) -> QueueSnapshot {
-        self.queue.lock().snapshot()
+        let ms_per_position = read_ms_per_position(&self.db_path);
+        let mut state = self.queue.lock();
+        state.ms_per_position = ms_per_position;
+        state.snapshot()
     }
 
     /// Em andamento ou na fila.
     pub fn is_running(&self) -> bool {
         let state = self.queue.lock();
         state.current.is_some() || !state.queued.is_empty()
+    }
+
+    /// Pausa a fila, interrompe a partida atual sem cancelar e espera o motor fechar.
+    pub fn stop_all(&self, timeout: Duration) -> Result<(), AnalysisError> {
+        let mut state = self.queue.lock();
+        state.paused = true;
+        if let Some(current) = &state.current {
+            current.stop_flag.store(true, Ordering::Relaxed);
+        }
+        let (mut state, _) = self
+            .queue
+            .wake
+            .wait_timeout_while(state, timeout, |s| s.paused && s.current.is_some())
+            .unwrap_or_else(|e| e.into_inner());
+        if !state.paused {
+            return Err(AnalysisError::UpdateInterrupted);
+        }
+        if state.current.is_none() {
+            return Ok(());
+        }
+        state.paused = false;
+        let has_urgent = state.queued.iter().any(|i| i.urgent);
+        if let Some(current) = &state.current {
+            if !current.cancelled && !has_urgent {
+                current.stop_flag.store(false, Ordering::Relaxed);
+            }
+        }
+        self.queue.wake.notify_all();
+        Err(AnalysisError::StillRunning(timeout))
+    }
+
+    /// Retoma a fila pausada por `stop_all`.
+    pub fn allow_new(&self) {
+        let mut state = self.queue.lock();
+        state.paused = false;
+        let has_urgent = state.queued.iter().any(|i| i.urgent);
+        if let Some(current) = &state.current {
+            if !current.cancelled && !has_urgent {
+                current.stop_flag.store(false, Ordering::Relaxed);
+            }
+        }
+        self.queue.wake.notify_all();
     }
 }
 
@@ -506,8 +564,12 @@ impl Queue {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.analyse(game_id, stop_flag, db_path, engine)
             }));
+            let mut new_pace = None;
             let (outcome, stop_reason) = match result {
-                Ok(Ok(())) => (Outcome::Finished, None),
+                Ok(Ok(pace)) => {
+                    new_pace = Some(pace);
+                    (Outcome::Finished, None)
+                }
                 Ok(Err(Stop::Interrupted)) => {
                     let mut state = self.lock();
                     let cancelled = state.current.as_ref().is_some_and(|c| c.cancelled);
@@ -525,6 +587,9 @@ impl Queue {
                             state.queued.push_front(current.item);
                         } else {
                             state.insert_after_urgent(current.item);
+                        }
+                        if state.paused {
+                            state.changed(None);
                         }
                         self.wake.notify_all();
                     }
@@ -545,6 +610,9 @@ impl Queue {
                 ),
             };
             let mut state = self.lock();
+            if let Some(pace) = new_pace {
+                state.ms_per_position = pace;
+            }
             let in_batch = state.current.take().is_some_and(|c| c.item.in_batch);
             if in_batch {
                 state.count_in_batch(game_id, &outcome);
@@ -573,7 +641,9 @@ impl Queue {
     fn next(&self) -> Option<(i64, Arc<AtomicBool>)> {
         let mut state = self
             .wake
-            .wait_while(self.lock(), |s| !s.closed && s.queued.is_empty())
+            .wait_while(self.lock(), |s| {
+                !s.closed && (s.paused || s.queued.is_empty())
+            })
             .unwrap_or_else(|e| e.into_inner());
         if state.closed {
             return None;
@@ -598,16 +668,27 @@ impl Queue {
         cancel: Arc<AtomicBool>,
         db_path: &Path,
         engine: &EngineFactory,
-    ) -> Result<(), Stop> {
+    ) -> Result<Option<u32>, Stop> {
         let store = Store::open(db_path).map_err(ServiceError::from)?;
         let book = OpeningBook::empty();
         let service = AppService::new(&store, &book);
         let settings = service.get_settings()?;
+        let mut pace = read_pace(&store, &settings);
         let mut engine = engine(&settings).map_err(Stop::EngineOpenFailed)?;
-        service.analyse_game(game_id, engine.as_mut(), cancel, |done, total| {
-            self.progress(game_id, done, total)
-        })?;
-        Ok(())
+        let started = Instant::now();
+        let new_positions =
+            service.analyse_game_measured(game_id, engine.as_mut(), cancel, |done, total| {
+                self.progress(game_id, done, total)
+            })?;
+        if new_positions >= 20 {
+            let ms = (started.elapsed().as_millis() / new_positions as u128).max(1) as u32;
+            let raw = format!("{}:{}:{}", settings.depth, settings.threads, ms);
+            store
+                .set_setting("analysis_pace", &raw)
+                .map_err(ServiceError::from)?;
+            pace = Some(ms);
+        }
+        Ok(pace)
     }
 
     fn progress(&self, game_id: i64, done: usize, total: usize) {
@@ -622,4 +703,23 @@ impl Queue {
             total,
         });
     }
+}
+
+fn read_ms_per_position(db_path: &Path) -> Option<u32> {
+    let store = Store::open(db_path).ok()?;
+    let book = OpeningBook::empty();
+    let settings = AppService::new(&store, &book).get_settings().ok()?;
+    read_pace(&store, &settings)
+}
+
+fn read_pace(store: &Store, settings: &Settings) -> Option<u32> {
+    let raw = store.get_setting("analysis_pace").ok()??;
+    let mut parts = raw.split(':');
+    let depth: u32 = parts.next()?.parse().ok()?;
+    let threads: u32 = parts.next()?.parse().ok()?;
+    let ms: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || depth != settings.depth || threads != settings.threads || ms == 0 {
+        return None;
+    }
+    Some(ms)
 }

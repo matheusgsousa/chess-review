@@ -323,24 +323,37 @@ impl<'a> AppService<'a> {
         game_id: i64,
         engine: &mut dyn Engine,
         cancel: Arc<AtomicBool>,
+        on_progress: impl FnMut(usize, usize),
+    ) -> Result<(), ServiceError> {
+        self.analyse_game_measured(game_id, engine, cancel, on_progress)
+            .map(|_| ())
+    }
+
+    /// Analisa a partida e devolve quantas posições novas foram analisadas nesta rodada.
+    pub fn analyse_game_measured(
+        &self,
+        game_id: i64,
+        engine: &mut dyn Engine,
+        cancel: Arc<AtomicBool>,
         mut on_progress: impl FnMut(usize, usize),
-    ) -> Result<ReviewPayload, ServiceError> {
-        let (game, pgn) = self.load_game(game_id)?;
+    ) -> Result<usize, ServiceError> {
+        let (game, _pgn) = self.load_game(game_id)?;
         let fens = collect_fens(&game);
         let total = fens.len();
 
         let existing = self.store.get_analysis(game_id)?;
         if let Some(ref evals) = existing {
             if evals.len() == total {
-                return self.build_review_payload(game_id, &game, pgn, Some(evals));
+                return Ok(0);
             }
         }
 
         let settings = self.get_settings()?;
         let limit = Limit::Depth(settings.depth);
         let mut evals = existing.filter(|e| e.len() < total).unwrap_or_default();
+        let initial_len = evals.len();
 
-        for fen in &fens[evals.len()..] {
+        for fen in &fens[initial_len..] {
             if cancel.load(Ordering::Relaxed) {
                 if !evals.is_empty() {
                     self.store.save_analysis(game_id, &evals)?;
@@ -362,7 +375,7 @@ impl<'a> AppService<'a> {
         }
 
         self.store.save_analysis(game_id, &evals)?;
-        self.build_review_payload(game_id, &game, pgn, Some(&evals))
+        Ok(evals.len() - initial_len)
     }
 
     /// Partida e o PGN de onde ela saiu.

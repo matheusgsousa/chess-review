@@ -257,7 +257,8 @@ async fn analyse_game(
                 );
             },
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        svc.get_review(game_id).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("erro interno na análise: {e}"))?
