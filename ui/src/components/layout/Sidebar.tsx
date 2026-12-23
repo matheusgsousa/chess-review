@@ -1,7 +1,7 @@
 import { Icon, type IconName } from "../ui/Icon";
 import { Piece } from "../ui/Piece";
 
-export type Page = "games" | "review" | "settings";
+export type Page = "dashboard" | "games" | "review" | "settings";
 
 interface SidebarProps {
   page: Page;
@@ -27,6 +27,7 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
       <div className="sidebar__logo">
         <Piece code="N" />
       </div>
+      {item("dashboard", "dashboard", "Dashboard")}
       {item("games", "list", "Partidas")}
       {item("review", "review", "Revisão")}
       <div className="sidebar__spacer" />

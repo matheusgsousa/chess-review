@@ -55,7 +55,7 @@
   /* Tipografia */
   --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --text-xs: 11px; --text-sm: 12px; --text-md: 13px; --text-base: 14px;
-  --text-lg: 15px; --text-xl: 17px; --text-2xl: 22px;
+  --text-lg: 15px; --text-xl: 17px; --text-2xl: 22px; --text-3xl: 32px;
   --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600; --weight-bold: 700;
   --tracking-caps: 0.05em;
 
