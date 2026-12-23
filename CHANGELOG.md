@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+Tela de Dashboard com métricas por período, evolução da precisão, distribuição de lances e principais aberturas.
+
+- feat(ui): tela de **Dashboard** (`DashboardScreen`) na barra lateral (acima de **Partidas**), com seletor de períodos (`30 dias`, `90 dias` e `Tudo`, iniciando em `30 dias` e preservado na sessão) e convite para configurar o usuário do chess.com quando vazio.
+- feat(ui): 4 cartões de KPIs (total de partidas e analisadas, winrate geral com V/E/D, winrate por cor e precisão média, exibindo `—` quando não há jogos decididos), gráfico **Evolução da precisão** (até 50 partidas analisadas em ordem cronológica, acessível por mouse e teclado para abrir a Revisão), **Distribuição de lances** nas 7 classes atuais (sem Brilhante) sobre todas as analisadas do período e tabela **Principais aberturas** (top 10 reconhecidas).
+- feat(ui): aviso discreto de histórico incompleto em `Tudo` quando o histórico completo ainda não foi sincronizado para o usuário atual, com atalho para **Partidas**.
+- feat(core): agregação `AppService::get_dashboard_stats` e comando Tauri `get_dashboard_stats` com filtro por data civil (`30d`, `90d`, `all`), exclusão de partidas sem o usuário e marcação de `full_sync_user` em `settings` ao concluir `SyncRange::Full`.
+- feat(core): migration 3 em `game_summaries` (`SUMMARY_VERSION = 3`) adicionando as 14 contagens de lances por classe e por lado (`white_book`..`white_blunder`, `black_book`..`black_blunder`), recálculo compartilhado em `ensure_summaries` e atualização de `docs/banco-de-dados.md`.
+
 ## 0.4.0
 
 Tela de Partidas redesenhada com filtros combinados, sincronização por período e análise em lote.

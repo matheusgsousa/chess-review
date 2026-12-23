@@ -1,7 +1,7 @@
 # Spec: P10 — Dashboard
 
 - **Data:** 2026-12-23
-- **Status:** Em implementação
+- **Status:** Implementada
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p10-redesign-dashboard.md](../plans/2026-12-23-p10-redesign-dashboard.md)
 

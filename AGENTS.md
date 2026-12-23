@@ -37,8 +37,8 @@ O `src-tauri` não compila no container, por falta do `webkit2gtk`. Quem o compi
 - `src-tauri/`: comandos e eventos Tauri finos.
 - `ui/`: frontend React. Em `ui/src/`:
   - `api/tauri.ts`: único arquivo que fala com o Tauri.
-  - `screens/`: Partidas, Revisão e Configurações.
-  - `components/`: `games/` (partidas, filtros, tabela e `BatchBar`), `layout/` (barra lateral), `review/` (partes da Revisão) e `ui/` (peças, ícones, controle segmentado e selo da classe).
+  - `screens/`: Dashboard, Partidas, Revisão e Configurações.
+  - `components/`: `dashboard/` (KPIs, evolução da precisão, distribuição de lances e aberturas), `games/` (partidas, filtros, tabela e `BatchBar`), `layout/` (barra lateral), `review/` (partes da Revisão) e `ui/` (peças, ícones, controle segmentado e selo da classe).
   - `lib/`: posição, formatos, classes dos lances (`moveClass.ts`), filtros e contadores de partidas (`games.ts`), sincronização (`sync.tsx`) e a análise em andamento (`analysis.tsx`).
   - `styles/`: `tokens.css` (cores e medidas) e `app.css`.
   - `assets/pieces/`: peças em SVG e a licença delas.
