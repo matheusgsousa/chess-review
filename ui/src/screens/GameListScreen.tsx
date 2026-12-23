@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   importPgn,
   importPgnFile,
@@ -6,21 +14,67 @@ import {
   pickPgnFile,
   type GameRow,
 } from "../api/tauri";
+import { GamesFilters } from "../components/games/GamesFilters";
+import { GamesTable } from "../components/games/GamesTable";
 import { Icon } from "../components/ui/Icon";
-import { errorMessage, formatDate, formatTimeControl } from "../lib/format";
+import { errorMessage } from "../lib/format";
+import {
+  countGames,
+  defaultGamesFilters,
+  filterAvailability,
+  filterGames,
+  formatCounters,
+  type GamesFilterState,
+} from "../lib/games";
 import { formatSkippedNotice, useSync } from "../lib/sync";
+
+const PAGE_SIZE = 100;
 
 interface GameListScreenProps {
   onSelectGame: (gameId: number) => void;
   onOpenSettings: () => void;
+  filters?: GamesFilterState;
+  onFiltersChange?: (next: GamesFilterState) => void;
+  visibleCount?: number;
+  onShowMore?: () => void;
+  initialScrollTop?: number;
+  onScrollTopChange?: (top: number) => void;
 }
 
-export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenProps) {
+export function GameListScreen({
+  onSelectGame,
+  onOpenSettings,
+  filters: controlledFilters,
+  onFiltersChange,
+  visibleCount: controlledVisibleCount,
+  onShowMore,
+  initialScrollTop = 0,
+  onScrollTopChange,
+}: GameListScreenProps) {
   const sync = useSync();
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localStatus, setLocalStatus] = useState<string | null>(null);
+
+  const [localFilters, setLocalFilters] = useState<GamesFilterState>(defaultGamesFilters);
+  const [localVisibleCount, setLocalVisibleCount] = useState(PAGE_SIZE);
+  const filters = controlledFilters ?? localFilters;
+  const setFilters = (next: GamesFilterState) => {
+    if (onFiltersChange) onFiltersChange(next);
+    else {
+      setLocalFilters(next);
+      setLocalVisibleCount(PAGE_SIZE);
+    }
+  };
+  const visibleCount = controlledVisibleCount ?? localVisibleCount;
+  const handleShowMore = () => {
+    if (onShowMore) onShowMore();
+    else setLocalVisibleCount((c) => c + PAGE_SIZE);
+  };
+
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const restoredScroll = useRef(false);
 
   const [confirmFullSync, setConfirmFullSync] = useState(false);
   const [showImport, setShowImport] = useState(false);
@@ -41,6 +95,18 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
   useEffect(() => {
     void loadGames();
   }, [loadGames, sync.gamesRevision]);
+
+  useEffect(() => {
+    if (!loading && !restoredScroll.current && scrollRef.current) {
+      scrollRef.current.scrollTop = initialScrollTop;
+      restoredScroll.current = true;
+    }
+  }, [loading, initialScrollTop]);
+
+  const availability = useMemo(() => filterAvailability(games), [games]);
+  const filtered = useMemo(() => filterGames(games, filters), [games, filters]);
+  const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const counters = useMemo(() => countGames(games, filtered), [games, filtered]);
 
   function formatImportStatus(newGames: number, totalGames: number, variants: number, unreadable: number) {
     const base = `${newGames} partida(s) importada(s) de ${totalGames}.`;
@@ -112,9 +178,18 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
   const status = localStatus ?? sync.status;
 
   return (
-    <section className="page scroll">
+    <section
+      ref={scrollRef}
+      className="page scroll"
+      onScroll={(e) => onScrollTopChange?.(e.currentTarget.scrollTop)}
+    >
       <header className="page__header">
-        <h1 className="page__title">Partidas</h1>
+        <div>
+          <h1 className="page__title">Partidas</h1>
+          {!loading && games.length > 0 && (
+            <div className="page__subtitle">{formatCounters(counters)}</div>
+          )}
+        </div>
         <div className="page__actions">
           <button
             type="button"
@@ -264,51 +339,29 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
           Nenhuma partida salva ainda. Clique em Sincronizar ou Importar PGN.
         </p>
       ) : (
-        <ul className="card game-list">
-          {games.map((g) => (
-            <li key={g.id}>
-              <button type="button" className="game-row" onClick={() => onSelectGame(g.id)}>
-                <span className="players">
-                  <GamePlayer side="white" name={g.white} elo={g.white_elo} />
-                  <GamePlayer side="black" name={g.black} elo={g.black_elo} />
-                </span>
-                <span className="game-row__result num">{g.result}</span>
-                <span className="muted">{formatTimeControl(g.time_control)}</span>
-                <span className="muted num">{formatDate(g.date)}</span>
-                <span
-                  className={`status-chip ${g.analysis.status === "complete" ? "status-chip--ok" : "status-chip--pending"}`}
-                >
-                  {g.analysis.status === "complete"
-                    ? "Analisada"
-                    : g.analysis.status === "partial"
-                      ? `${g.analysis.done} de ${g.analysis.total}`
-                      : g.analysis.status === "unsupported"
-                        ? "Não suportada"
-                        : g.ply_count === 0
-                          ? "Sem lances"
-                          : "Não analisada"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <GamesFilters
+            value={filters}
+            availability={availability}
+            onChange={setFilters}
+          />
+          <div className="card card--table">
+            <GamesTable
+              games={visible}
+              onReview={onSelectGame}
+              onClearFilters={() => setFilters(defaultGamesFilters)}
+              onAnalysisFinished={() => void loadGames()}
+            />
+            {visible.length < filtered.length && (
+              <div className="table-footer">
+                <button type="button" className="btn" onClick={handleShowMore}>
+                  Mostrar mais
+                </button>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </section>
-  );
-}
-
-interface GamePlayerProps {
-  side: "white" | "black";
-  name: string;
-  elo: number | null;
-}
-
-function GamePlayer({ side, name, elo }: GamePlayerProps) {
-  return (
-    <span className="players__row">
-      <span className={`swatch swatch--${side}`} aria-hidden="true" />
-      <span className="players__name">{name}</span>
-      {elo !== null && <span className="players__rating">{elo}</span>}
-    </span>
   );
 }

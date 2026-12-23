@@ -294,6 +294,46 @@ describe("App", () => {
 
       await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(2));
     });
+
+    it("preserva filtros ao ir para Revisão e voltar para Partidas", async () => {
+      const user = userEvent.setup();
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorA" });
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), user_color: "White", user_result: "win" },
+        { ...gameRow(8), white: "Outro", black: "JogadorA", user_color: "Black", user_result: "loss" },
+      ]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 2,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 1,
+        months_total: 1,
+        interrupted: null,
+      });
+
+      render(<App />);
+      await screen.findByText(/Oponente7/);
+
+      const search = screen.getByPlaceholderText(/Buscar por oponente/i);
+      await user.type(search, "Oponente7");
+      expect(screen.queryByText("Outro")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Partidas" },
+        ),
+      );
+
+      expect(await screen.findByPlaceholderText(/Buscar por oponente/i)).toHaveValue("Oponente7");
+      expect(screen.queryByText("Outro")).not.toBeInTheDocument();
+    });
   });
 
   describe("análises bloqueadas por uma atualização que a tela perdeu ao recarregar", () => {

@@ -4,6 +4,7 @@ import { AppShell } from "./components/layout/AppShell";
 import type { Page } from "./components/layout/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { AnalysisProvider } from "./lib/analysis";
+import { defaultGamesFilters, type GamesFilterState } from "./lib/games";
 import { SyncProvider, useSync } from "./lib/sync";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
@@ -90,6 +91,9 @@ function AppContent({
   handleUpdatingChange,
 }: AppContentProps) {
   const sync = useSync();
+  const [filters, setFilters] = useState<GamesFilterState>(defaultGamesFilters);
+  const [visibleCount, setVisibleCount] = useState(100);
+  const scrollTopRef = useRef(0);
 
   return (
     <AppShell
@@ -107,6 +111,17 @@ function AppContent({
     >
       {page === "games" && (
         <GameListScreen
+          filters={filters}
+          onFiltersChange={(next) => {
+            setFilters(next);
+            setVisibleCount(100);
+          }}
+          visibleCount={visibleCount}
+          onShowMore={() => setVisibleCount((c) => c + 100)}
+          initialScrollTop={scrollTopRef.current}
+          onScrollTopChange={(top) => {
+            scrollTopRef.current = top;
+          }}
           onSelectGame={(gameId) => {
             setReviewedId(gameId);
             setPage("review");

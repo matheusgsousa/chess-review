@@ -43,6 +43,11 @@
   --move-mistake: #e58f2a;
   --move-blunder: #ca3431;
 
+  /* Resultado */
+  --result-win: #81b64c;
+  --result-loss: #ca3431;
+  --result-draw: #6b6964;
+
   /* Espaçamento (base 4) */
   --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
   --space-5: 20px; --space-6: 24px; --space-10: 40px;

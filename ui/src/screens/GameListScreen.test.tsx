@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
+import { AnalysisProvider } from "../lib/analysis";
 import { SyncProvider } from "../lib/sync";
 import { GameListScreen } from "./GameListScreen";
 
@@ -64,7 +65,9 @@ function syncReport(
 function renderScreen(onSelectGame = () => {}, onOpenSettings = () => {}) {
   return render(
     <SyncProvider>
-      <GameListScreen onSelectGame={onSelectGame} onOpenSettings={onOpenSettings} />
+      <AnalysisProvider>
+        <GameListScreen onSelectGame={onSelectGame} onOpenSettings={onOpenSettings} />
+      </AnalysisProvider>
     </SyncProvider>,
   );
 }
@@ -81,6 +84,7 @@ describe("GameListScreen", () => {
     vi.resetAllMocks();
     vi.mocked(tauriApi.getSettings).mockResolvedValue(settingsFor("JogadorA"));
     vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+    vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
   });
 
   it("sincroniza ao abrir e exibe partidas locais mesmo quando a rede falha", async () => {
@@ -97,8 +101,8 @@ describe("GameListScreen", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(/falha de rede|não foi possível sincronizar/i);
-    expect(screen.getByText("Analisada")).toBeInTheDocument();
-    expect(screen.getByText("Não analisada")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Revisar/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analisar" })).toBeInTheDocument();
   });
 
   it("sincroniza manualmente ao clicar em Sincronizar e importa PGN válido ou mostra erro", async () => {
@@ -259,5 +263,67 @@ describe("GameListScreen", () => {
     expect(
       screen.getByText(/3 partidas de variantes e 1 ilegível foram ignoradas/),
     ).toBeInTheDocument();
+  });
+
+  it("filtra, limpa filtros, pagina de 100 em 100 e analisa na linha", async () => {
+    const user = userEvent.setup();
+    const many: tauriApi.GameRow[] = Array.from({ length: 105 }, (_, i) => ({
+      id: i + 1,
+      white: i % 2 === 0 ? "JogadorA" : `Oponente${i + 1}`,
+      black: i % 2 === 0 ? `Oponente${i + 1}` : "JogadorA",
+      white_elo: 1500,
+      black_elo: 1490,
+      result: "1-0",
+      date: "2026.12.20",
+      time_control: "600",
+      user_color: i % 2 === 0 ? "White" : "Black",
+      user_result: i % 2 === 0 ? "win" : "loss",
+      opening: { eco: "C50", name: "Italian Game" },
+      ply_count: 20,
+      analysis:
+        i === 0
+          ? { status: "complete", accuracy_white: 90, accuracy_black: 85 }
+          : { status: "none" },
+    }));
+
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 105));
+    vi.mocked(tauriApi.listGames).mockResolvedValue(many);
+    vi.mocked(tauriApi.analyseGame).mockResolvedValue({
+      game_id: 2,
+      white: "Oponente2",
+      black: "JogadorA",
+      white_elo: 1500,
+      black_elo: 1490,
+      user_color: "Black",
+      result: "1-0",
+      date: "2026.12.20",
+      link: null,
+      time_control: "600",
+      opening: null,
+      analysed: true,
+      accuracy_white: 88,
+      accuracy_black: 82,
+      initial_eval: null,
+      plies: [],
+      pgn: "",
+    });
+
+    renderScreen();
+    expect(await screen.findByText("105 partidas · 1 analisadas · mostrando 105")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mostrar mais" })).toBeInTheDocument();
+    expect(screen.queryByText("Oponente105")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Mostrar mais" }));
+    expect(screen.getByText("Oponente105")).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText(/Buscar por oponente/i), "naoexiste");
+    expect(screen.getByText("Nenhuma partida com esses filtros.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(screen.getByText("105 partidas · 1 analisadas · mostrando 105")).toBeInTheDocument();
+
+    const callsBefore = vi.mocked(tauriApi.listGames).mock.calls.length;
+    await user.click(screen.getAllByRole("button", { name: "Analisar" })[0]);
+    await waitFor(() => expect(tauriApi.analyseGame).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(tauriApi.listGames).toHaveBeenCalledTimes(callsBefore + 1));
   });
 });

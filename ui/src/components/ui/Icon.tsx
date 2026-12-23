@@ -40,6 +40,12 @@ const PATHS = {
     </>
   ),
   import: <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M21 21l-4.3-4.3" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;
