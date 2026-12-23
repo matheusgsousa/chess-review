@@ -10,7 +10,7 @@ Rascunhos, scripts de investigação e o `handoff.md` não entram aqui. Eles fic
 |---|---|
 | [P5: UI e camada de aplicação](2026-12-22-p5-tauri-ui.md) | Concluído |
 | [P6: Releases plug-and-play](2026-12-22-p6-plug-and-play-releases.md) | Concluído |
-| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Em implementação |
+| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Concluído, com itens não verificados em uso real |
 | [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Aguardando o sinal do usuário |
 
 ## Template de plano

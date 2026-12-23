@@ -27,14 +27,14 @@ A partir da `0.2.0`, o app procura uma versão nova ao abrir. Também dá para p
 - **Portátil e pacote Arch:** o aviso traz o botão **Abrir Releases**. Baixe o pacote novo e substitua o anterior.
 - **Análise em andamento:** o app pergunta antes de interrompê-la. As posições já analisadas são salvas, e a análise continua delas quando você a iniciar de novo.
 
-### Da 0.1.0 para a 0.2.0
+### A partir da 0.1.0
 
-A `0.1.0` não tem o botão de atualização. A `0.2.0` precisa ser instalada à mão, uma única vez:
+A `0.1.0` não tem o botão de atualização. É preciso instalar à mão, uma única vez, a versão mais recente:
 
 1. Feche o app.
 2. Faça uma cópia do banco. No Windows, copie a pasta `com.<nome>.chessreview`, que fica em `%APPDATA%`. No Linux, ela fica em `~/.local/share`. O banco é o arquivo `chess-review.db`; copie a pasta inteira, porque pode haver arquivos auxiliares ao lado dele.
-3. Baixe a `0.2.0` em Releases e instale por cima. Se o instalador oferecer desinstalar a versão anterior, **não** marque a remoção dos dados do app.
-4. Abra o app e confira suas partidas. Na primeira abertura, a `0.2.0` copia o banco antigo para a pasta nova, `io.github.chess-review`, e mantém o original.
+3. Baixe a versão mais recente em Releases e instale por cima. Se o instalador oferecer desinstalar a versão anterior, **não** marque a remoção dos dados do app.
+4. Abra o app e confira suas partidas. Na primeira abertura, o app copia o banco antigo para a pasta nova, `io.github.chess-review`, e mantém o original.
 
 ## Estrutura
 
