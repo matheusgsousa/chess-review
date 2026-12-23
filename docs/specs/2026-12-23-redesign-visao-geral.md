@@ -1,11 +1,11 @@
 # Redesign: visão geral das porções P8 a P10
 
 - **Data:** 2026-12-23
-- **Status:** Em implementação (P8 implementada; P9 e P10 sem spec)
+- **Status:** Em implementação (P8 implementada; P9 em Draft; P10 sem spec)
 - **Spec pai:** [2026-12-21-chess-review-design.md](2026-12-21-chess-review-design.md)
-- **Porção detalhada:** [P8: Revisão](2026-12-23-p8-redesign-revisao.md)
+- **Porções detalhadas:** [P8: Revisão](2026-12-23-p8-redesign-revisao.md), [P9: Partidas](2026-12-23-p9-redesign-partidas.md)
 
-Este documento divide o trabalho. Os seis tópicos obrigatórios ficam na spec de cada porção; as da P9 e da P10 serão escritas quando a anterior estiver na `main`.
+Este documento divide o trabalho. Os seis tópicos obrigatórios ficam na spec de cada porção; a da P10 será escrita quando a P9 estiver na `main`.
 
 ## Origem
 
@@ -23,7 +23,7 @@ O usuário entregou um pacote de redesign (React, CSS e um `ARCHITECTURE.md`), q
 | Porção | Versão | Entrega |
 |---|---|---|
 | P8 | 0.3.0 | visual novo, barra lateral e Revisão; Partidas e Configurações atuais no visual novo |
-| P9 | 0.4.0 | Partidas com filtros, aberturas e análise em lote |
+| P9 | 0.4.0 | Partidas com filtros e aberturas, sincronização por período e análise em lote |
 | P10 | 0.5.0 | Dashboard |
 
 A ordem segue as dependências: a P9 usa a base visual, a abertura e a cor do usuário da P8. A P10 usa os dados por partida que a P9 vai gravar, e só é útil com muitas partidas analisadas, o que depende do lote.
@@ -38,7 +38,7 @@ A ordem segue as dependências: a P9 usa a base visual, a abertura e a cor do us
 
 ## Pendências já encontradas para a P9
 
-Os três primeiros itens são defeitos conhecidos, que continuam na `0.3.0`.
+Os três primeiros itens são defeitos conhecidos, que continuam na `0.3.0`. A [spec da P9](2026-12-23-p9-redesign-partidas.md) trata todos.
 
 - **"Analisada" errado:** `list_games` marca como analisada qualquer partida com linha em `analyses`, inclusive a cancelada depois da primeira posição. A Revisão mostra a mesma partida como não analisada. O lote depende de corrigir isso.
 - **`[FEN]` ignorado:** `parse_pgn` sempre começa da posição inicial padrão. Um PGN com `[FEN]` costuma falhar com "lance ilegal", mas, se os lances forem legais por acaso, é aceito com posições erradas (os dois casos foram reproduzidos).
@@ -67,6 +67,6 @@ Ainda não são decisões do usuário.
 
 Não bloqueiam a P8.
 
-1. **P9:** o lote analisa todas as pendentes, como no pacote, ou só as filtradas? Com o histórico completo, "todas" pode levar muitas horas.
+1. **P9:** o lote analisa todas as pendentes, como no pacote, ou só as filtradas? A spec propõe as filtradas: com 5.000 partidas, "todas" leva mais de um dia.
 2. **P10:** "Winrate" é vitórias sobre o total, com empate valendo zero, como no pacote?
 3. **Brilhante:** regra de classificação, a pesquisar.
