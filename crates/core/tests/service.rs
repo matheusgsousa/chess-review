@@ -751,3 +751,58 @@ fn get_review_returns_initial_fen_for_custom_setup_without_moves() {
     assert_eq!(rev.initial_fen, fen);
     assert!(rev.plies.is_empty());
 }
+
+#[test]
+fn list_games_recomputes_summary_with_old_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chess-review.db");
+    let store = Store::open(&db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n\n1. e4 e5 *\n")
+        .unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "UPDATE game_summaries SET version = 0, ply_count = 99 WHERE game_id = ?1",
+        [id],
+    )
+    .unwrap();
+
+    let rows = svc.list_games().unwrap();
+    assert_eq!(rows[0].ply_count, Some(2));
+}
+
+#[test]
+fn analyse_game_does_not_mask_engine_error_when_saving_partial_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chess-review.db");
+    let store = Store::open(&db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n\n1. e4 e5 *\n")
+        .unwrap();
+
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_save BEFORE INSERT ON analyses BEGIN
+                SELECT RAISE(ABORT, 'disco');
+             END;",
+        )
+        .unwrap();
+
+    let mut engine = FakeEngine {
+        calls: 0,
+        fail_on_call: Some(2),
+        cancel_after_call: None,
+    };
+    let err = svc
+        .analyse_game(1, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {})
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Engine(_)),
+        "expected EngineError, got: {err}"
+    );
+}

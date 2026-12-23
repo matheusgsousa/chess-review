@@ -293,15 +293,13 @@ impl<'a> AppService<'a> {
     }
 
     pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
-        while self.store.populate_summaries_batch(
+        let summaries = self.store.populate_and_list_game_summaries(
             SUMMARY_VERSION,
             SUMMARY_BATCH_SIZE,
             |pgn, evals_json| compute_summary(pgn, evals_json, self.book),
-        )? > 0
-        {}
+        )?;
 
         let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
-        let summaries = self.store.list_game_summaries()?;
         Ok(summaries
             .into_iter()
             .map(|row| game_row_from_summary(row, &user))

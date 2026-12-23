@@ -147,8 +147,8 @@ fn read_db_schema(conn: &Connection) -> (TableMap, FkSet) {
                 let col_type: String = r.get::<_, String>(2)?.to_ascii_lowercase();
                 let notnull: i64 = r.get(3)?;
                 let pk: i64 = r.get(5)?;
-                // Em SQLite, INTEGER PRIMARY KEY é sempre NOT NULL mesmo com notnull=0.
-                let nullable = notnull == 0 && pk == 0;
+                // Em SQLite, apenas INTEGER PRIMARY KEY é implicitamente NOT NULL mesmo com notnull=0.
+                let nullable = notnull == 0 && !(pk > 0 && col_type == "integer");
                 Ok(DocCol {
                     name,
                     col_type,

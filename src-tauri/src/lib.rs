@@ -420,6 +420,7 @@ pub fn run() {
             if let Some(warning) = &db.warning {
                 eprintln!("{warning}");
             }
+            Store::open(&db.path)?;
             let app_for_engine = app.handle().clone();
             let app_for_events = app.handle().clone();
             let analyses = Arc::new(AnalysisQueue::start(
