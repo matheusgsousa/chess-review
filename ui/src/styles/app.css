@@ -866,6 +866,7 @@ input[type="file"]::file-selector-button {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  container: review-panel / size;
   background: var(--color-bg-sunken);
   border-left: 1px solid var(--color-border);
 }
@@ -1143,7 +1144,13 @@ input[type="file"]::file-selector-button {
   border-radius: var(--radius-md);
 }
 
+.analysis-box__note {
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+
 .analysis-box__row {
+  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1172,6 +1179,47 @@ input[type="file"]::file-selector-button {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
+}
+
+/* Painel mais baixo que o da janela mínima (escala do Windows em tela pequena):
+   aperta os blocos para os controles caberem sem rolar. */
+@container review-panel (max-height: 570px) {
+  .review-panel__header {
+    padding-block: 8px;
+  }
+
+  .review-panel__eyebrow {
+    display: none;
+  }
+
+  .move-card {
+    margin-block: var(--space-2);
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .accuracy-box {
+    padding-block: 3px;
+  }
+
+  .move-table {
+    min-height: 72px;
+  }
+
+  .review-panel__footer {
+    margin-top: var(--space-2);
+    padding-block: var(--space-2);
+    gap: var(--space-2);
+  }
+
+  .eval-chart {
+    height: 56px;
+  }
+
+  .analysis-box {
+    min-height: 56px;
+    padding-block: var(--space-2);
+  }
 }
 
 /* Janelas menores que 1280 px: o painel da Revisão encolhe. */

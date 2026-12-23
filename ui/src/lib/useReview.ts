@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getReview, type ReviewPayload } from "../api/tauri";
 import { useAnalysis } from "./analysis";
 import { positionAt } from "./chess";
@@ -21,12 +21,9 @@ export function useReview(gameId: number) {
   const analysis = useAnalysis(gameId);
 
   // A análise terminou com a tela aberta: busca o resultado sem mexer no lance nem na orientação.
-  const [completed, setCompleted] = useState(0);
-  const wasRunning = useRef(false);
-  useEffect(() => {
-    if (wasRunning.current && !analysis.run) setCompleted((n) => n + 1);
-    wasRunning.current = analysis.run?.status === "running";
-  }, [analysis.run]);
+  const finished = analysis.run?.status === "finished" ? analysis.run : undefined;
+  /** Análise concluída que a última busca, com sucesso ou erro, já levou em conta. */
+  const [settled, setSettled] = useState(finished);
 
   useEffect(() => {
     let active = true;
@@ -37,14 +34,16 @@ export function useReview(gameId: number) {
         setData(review);
         setError(null);
       } catch (err) {
-        if (active) setError(`Erro ao carregar partida: ${errorMessage(err)}`);
+        if (!active) return;
+        setError(`Erro ao carregar partida: ${errorMessage(err)}`);
       }
+      setSettled(finished);
     }
     void load();
     return () => {
       active = false;
     };
-  }, [gameId, completed]);
+  }, [gameId, finished]);
 
   const total = data?.plies.length ?? 0;
   const moves = useMemo(() => {
@@ -89,6 +88,8 @@ export function useReview(gameId: number) {
     position,
     flipped: (data?.user_color === "Black") !== turned,
     analysis,
+    /** A análise terminou e o resultado ainda não chegou. */
+    resultPending: finished !== settled,
     ...moves,
   };
 }

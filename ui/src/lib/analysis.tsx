@@ -8,11 +8,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { analyseGame, cancelAnalysis, onAnalysisProgress } from "../api/tauri";
+import { ANALYSIS_CANCELLED, analyseGame, cancelAnalysis, onAnalysisProgress } from "../api/tauri";
 import { errorMessage } from "./format";
 
 export type AnalysisRun =
   | { status: "running"; progress: { done: number; total: number } | null }
+  | { status: "finished" }
+  | { status: "cancelled" }
   | { status: "failed"; message: string };
 
 interface Analyses {
@@ -31,13 +33,8 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   /** Consultado na hora do clique, antes de o estado novo ser renderizado. */
   const running = useRef(new Set<number>());
 
-  const setRun = useCallback((gameId: number, run: AnalysisRun | undefined) => {
-    setRuns((current) => {
-      const next = new Map(current);
-      if (run) next.set(gameId, run);
-      else next.delete(gameId);
-      return next;
-    });
+  const setRun = useCallback((gameId: number, run: AnalysisRun) => {
+    setRuns((current) => new Map(current).set(gameId, run));
   }, []);
 
   useEffect(() => {
@@ -67,14 +64,15 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       async function run() {
         running.current.add(gameId);
         setRun(gameId, { status: "running", progress: null });
-        let result: AnalysisRun | undefined;
+        let result: AnalysisRun = { status: "finished" };
         try {
           await analyseGame(gameId);
         } catch (err) {
-          result = {
-            status: "failed",
-            message: `Não foi possível concluir a análise: ${errorMessage(err)}`,
-          };
+          const reason = errorMessage(err);
+          result =
+            reason === ANALYSIS_CANCELLED
+              ? { status: "cancelled" }
+              : { status: "failed", message: `Não foi possível concluir a análise: ${reason}` };
         }
         running.current.delete(gameId);
         setRun(gameId, result);
@@ -89,8 +87,8 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Análise de uma partida. `run` é undefined quando não há nada em andamento;
- * ao concluir, volta a undefined e a tela busca a revisão de novo.
+ * Última análise pedida para a partida nesta sessão. `run` é undefined quando não
+ * houve nenhuma; em "finished", a tela busca a revisão de novo.
  */
 export function useAnalysis(gameId: number): {
   run: AnalysisRun | undefined;

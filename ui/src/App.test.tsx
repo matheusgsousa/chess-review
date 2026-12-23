@@ -220,10 +220,10 @@ describe("App", () => {
     it("mostra a falha ao voltar, e ela some ao analisar de novo", async () => {
       await startAnalysis();
       await goTo("Partidas");
-      await act(async () => fail("análise cancelada"));
+      await act(async () => fail("motor encerrou"));
       await goTo("Revisão");
 
-      expect(await screen.findByRole("alert")).toHaveTextContent("análise cancelada");
+      expect(await screen.findByRole("alert")).toHaveTextContent("motor encerrou");
       await userEvent.click(await find("Analisar partida"));
 
       expect(await find("Cancelar análise")).toBeInTheDocument();

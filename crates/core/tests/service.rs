@@ -300,7 +300,10 @@ fn analyse_game_cancellation_preserves_partial_evals() {
         cancel_after_call: Some((2, cancel.clone())),
     };
     let res = svc.analyse_game(id, &mut engine, cancel, |_, _| {});
-    assert!(matches!(res, Err(ServiceError::Cancelled)));
+    let err = res.unwrap_err();
+    assert!(matches!(err, ServiceError::Cancelled));
+    // A UI reconhece o cancelamento por este texto (ANALYSIS_CANCELLED em api/tauri.ts).
+    assert_eq!(err.to_string(), "análise cancelada");
     assert_eq!(engine.calls, 2);
 
     let partial = store.get_analysis(id).unwrap().unwrap();

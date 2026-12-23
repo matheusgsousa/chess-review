@@ -9,7 +9,7 @@ Visual novo e Revisão redesenhada. As partidas já analisadas abrem completas, 
 - feat(ui): barras dos jogadores com rating, "você", peças capturadas, vantagem de material e relógio. Nas suas partidas de pretas, o tabuleiro abre invertido.
 - feat(ui): painel com abertura, ritmo e data, cartão do lance ("Melhor era Nf3"), tabela em duas colunas e gráfico com marcas em Erro e Capivara.
 - feat(ui): botão para copiar o PGN e tecla **F** para inverter o tabuleiro.
-- feat(ui): a análise continua ao trocar de tela, com o progresso e o cancelamento à espera na volta.
+- feat(ui): a análise continua ao trocar de tela, com o progresso e o cancelamento à espera na volta. Cancelar mostra um aviso neutro, e não um erro.
 - feat(ui): "Erro grave" passa a se chamar **"Capivara"**.
 - feat(core): a revisão traz a avaliação do ponto de vista das brancas, o melhor lance em notação de xadrez, a abertura, a cor do usuário e o PGN salvo. O banco não muda.
 - chore(ui): peças Cburnett, de Colin M.L. Burnett, sob licença BSD de 3 cláusulas, com o texto em **Configurações → Créditos e licenças**.

@@ -24,7 +24,7 @@
 
 ### 2.1 Estrutura do app
 
-- **Barra lateral** de 72 px com Partidas, Revisão e Config. O último tem nome acessível "Configurações". O Dashboard não aparece enquanto não existir.
+- **Barra lateral** de 72 px com "Partidas", "Revisão" e "Config."; este último tem nome acessível "Configurações". O Dashboard não aparece enquanto não existir.
 - **Revisão** na barra abre a última partida revisada nesta sessão. Sem nenhuma, mostra "Nenhuma partida selecionada" e o botão "Ver partidas".
 - O app ocupa a janela inteira e a página não rola. Partidas e Configurações rolam por dentro.
 - O aviso de atualização fica no topo da área de conteúdo, em todas as telas, e **reduz** a altura disponível em vez de empurrar a tela para fora da janela.
@@ -37,7 +37,7 @@
 - **Barra de avaliação** ao lado do tabuleiro, que acompanha a inversão.
 - **Cabeçalho:** abertura (ou "A vs B", se desconhecida), ritmo, data e resultado.
 - **Cartão do lance:** lance, classe em frase ("Nf6 é o melhor"), avaliação, "Melhor era X" e precisão dos dois lados. "Melhor era" não aparece em Melhor nem em Livro.
-- **Tabela de lances** em colunas Nº, Brancas e Pretas. O lance ativo fica visível.
+- **Tabela de lances** em colunas Nº, Brancas e Pretas. O lance ativo fica visível, também quando a altura da tabela muda.
 - **Gráfico** da avaliação, com marcas em Erro e Capivara. Clicar leva ao lance.
 - **Controles:** início, anterior, próximo, fim, inverter e copiar PGN. Teclado: ←, →, Home, End e F.
 - **Copiar PGN** copia o texto original salvo e confirma com "Copiado". Se falhar, mostra o erro.
@@ -47,7 +47,8 @@
 - Em partida não analisada, o lugar do gráfico mostra "Analisar partida". Durante a análise, mostra `feitas / total` e "Cancelar análise".
 - **A análise sobrevive à troca de tela.** Ao voltar, o progresso e o cancelamento continuam lá, sem oferecer uma segunda análise.
 - Ao terminar, a Revisão aberta mostra o resultado e mantém o lance selecionado e a orientação.
-- Falha ou cancelamento aparece em pt-BR e some ao analisar de novo.
+- Entre o fim da análise e a chegada do resultado, mostra "Carregando o resultado...", sem oferecer analisar.
+- Falha aparece em pt-BR, como erro. Cancelar não é falha: mostra "Análise cancelada. O que já foi analisado está salvo.", em texto neutro. Os dois somem ao analisar de novo.
 
 ### 2.4 Partidas e Configurações
 
@@ -179,9 +180,11 @@ Nenhum comando ou permissão novo. `get_review` e `analyse_game` devolvem o payl
 ```ts
 type AnalysisRun =
   | { status: "running"; progress: { done: number; total: number } | null }
+  | { status: "finished" }   // a Revisão busca get_review de novo
+  | { status: "cancelled" }
   | { status: "failed"; message: string };
 
-/** undefined = nada em andamento. Ao concluir, a Revisão busca get_review de novo. */
+/** undefined = nenhuma análise pedida nesta sessão. */
 function useAnalysis(gameId: number): {
   run: AnalysisRun | undefined;
   start: () => void;            // sem efeito se já estiver em andamento
@@ -189,6 +192,7 @@ function useAnalysis(gameId: number): {
 };
 ```
 
+- **Cancelamento:** a UI o reconhece pelo texto de `ServiceError::Cancelled` ("análise cancelada"), fixado por teste no core.
 - **Funções puras** em `lib/`, com as regras da seção 2.7: posição e capturas até o lance N, e formatação de avaliação, relógio, data e ritmo.
 - **Formatos:** `+0.26`, `−2.40`, `0.00`, `M3`, `−M2`, `Mate`; precisão `88,4%`. A barra e o gráfico limitam a escala a ±5 peões, com a barra entre 5% e 95%; mate preenche tudo.
 - **Tokens:** `styles/tokens.css` é a fonte das cores; o TypeScript usa `var(--…)` em vez de repetir valores.

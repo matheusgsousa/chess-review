@@ -141,6 +141,9 @@ export function analyseGame(gameId: number): Promise<ReviewPayload> {
   return invoke<ReviewPayload>("analyse_game", { game_id: gameId });
 }
 
+/** Motivo com que `analyseGame` falha quando a análise é cancelada (`ServiceError::Cancelled`). */
+export const ANALYSIS_CANCELLED = "análise cancelada";
+
 export function cancelAnalysis(gameId: number): Promise<void> {
   return invoke<void>("cancel_analysis", { game_id: gameId });
 }

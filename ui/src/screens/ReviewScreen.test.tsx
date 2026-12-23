@@ -282,6 +282,41 @@ describe("Revisão: painel", () => {
     expect(move("e4, Livro")).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("a tabela mantém o lance ativo visível quando a altura dela muda, e só então", async () => {
+    let resize: (height: number) => void = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resize = (height) =>
+            callback([{ contentRect: { height } } as ResizeObserverEntry], this as ResizeObserver);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      await openReview(analysedPayload);
+      act(() => resize(200));
+      await userEvent.keyboard("{End}");
+      reveal.mockClear();
+
+      act(() => resize(170));
+      expect(reveal).toHaveBeenCalledOnce();
+      expect(reveal.mock.contexts[0]).toBe(move("Qh5, Capivara"));
+
+      // Só a largura mudou: a rolagem feita pelo usuário fica como está.
+      act(() => resize(170));
+      expect(reveal).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   it("o gráfico leva ao lance clicado, inclusive à posição inicial", async () => {
     await openReview(analysedPayload);
 
@@ -393,7 +428,35 @@ describe("Revisão: análise", () => {
     expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(1);
     act(() => fail("análise cancelada"));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/cancelada/i);
+    expect(
+      await screen.findByText("Análise cancelada. O que já foi analisado está salvo."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(move("Analisar partida")).toBeInTheDocument();
+  });
+
+  it("entre o fim da análise e a chegada do resultado, não oferece analisar", async () => {
+    await analyse();
+    let deliver: (review: tauriApi.ReviewPayload) => void = () => {};
+    vi.mocked(tauriApi.getReview).mockImplementation(
+      () => new Promise((resolve) => (deliver = resolve)),
+    );
+    await act(async () => finish());
+
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando o resultado...");
+    expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancelar análise" })).not.toBeInTheDocument();
+
+    await act(async () => deliver(analysedPayload));
+    expect(screen.getByTestId("eval-point-0")).toBeInTheDocument();
+  });
+
+  it("se o resultado não chegar, mostra o erro e deixa tentar de novo", async () => {
+    await analyse();
+    vi.mocked(tauriApi.getReview).mockRejectedValue("banco ocupado");
+    await act(async () => finish());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
     expect(move("Analisar partida")).toBeInTheDocument();
   });
 

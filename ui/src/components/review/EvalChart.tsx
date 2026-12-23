@@ -73,7 +73,12 @@ export const EvalChart = memo(function EvalChart({
           <span
             key={index}
             className="eval-chart__mark"
-            style={{ left: `${x}%`, top: `${y}%`, background: MOVE_CLASS[review.class].color }}
+            style={{
+              // No último lance, a marca encosta na borda em vez de ser cortada por ela.
+              left: `min(${x}%, 100% - 5px)`,
+              top: `${y}%`,
+              background: MOVE_CLASS[review.class].color,
+            }}
           />
         );
       })}

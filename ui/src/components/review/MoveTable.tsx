@@ -25,6 +25,20 @@ export function MoveTable({ plies, current, onSelect }: MoveTableProps) {
     }
   }, [current]);
 
+  // O cartão do lance, um erro ou o aviso de atualização encolhem a tabela sem o
+  // lance mudar. Com a altura parada, a rolagem é do usuário.
+  useEffect(() => {
+    let height: number | undefined;
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      if (height !== undefined && height !== contentRect.height) {
+        active.current?.scrollIntoView?.({ block: "nearest" });
+      }
+      height = contentRect.height;
+    });
+    if (scroller.current) observer.observe(scroller.current);
+    return () => observer.disconnect();
+  }, []);
+
   const cell = (index: number | null) => {
     if (index === null) return <td />;
     const { san, review } = plies[index - 1];

@@ -105,7 +105,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
                 onSelect={review.goTo}
               />
             ) : (
-              <AnalysisBox analysis={review.analysis} />
+              <AnalysisBox analysis={review.analysis} resultPending={review.resultPending} />
             ))}
           <ReviewControls
             atStart={ply === 0}
