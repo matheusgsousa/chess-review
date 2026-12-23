@@ -11,6 +11,13 @@ Uma entrada por decisão relevante, mais recentes no topo:
 **Consequências.** <o que muda, o que fica mais difícil>
 ```
 
+## 2026-12-23: Fila de análises (`AnalysisQueue`) no core em vez da UI
+
+**Contexto.** A análise em lote permite enfileirar dezenas ou centenas de partidas, e o usuário ainda pode abrir uma partida específica para análise individual ou iniciar uma atualização do app (P7) durante o processo.
+**Decisão.** Implementar `AnalysisQueue` em `crates/core/src/analyses.rs` com uma única thread trabalhadora (um processo Stockfish por vez), fila com prioridade (`urgent`) para pedidos individuais à frente do lote, eventos de progresso e término com desfecho explícito (`completed`, `cancelled`, `failed`) e coordenação `stop_all`/`allow_new` integrada ao updater da P7.
+**Alternativas descartadas.** Gerenciar a fila no frontend React (não garante um único Stockfish entre recarregamentos, perde o estado da fila na UI e dificulta a coordenação com o updater); abrir múltiplos processos Stockfish em paralelo (dobra o uso de hash e CPU num lote longo e complica progresso, cancelamento e parada para atualização).
+**Consequências.** Apenas um Stockfish roda por vez, com pausa e retomada seguras durante atualizações e cancelamento individual ou do lote inteiro; a fila fica testável diretamente no núcleo Rust sem depender do Tauri.
+
 ## 2026-12-23: Tabela de resumo pré-calculado (`game_summaries`) com limpeza por gatilhos
 
 **Contexto.** A tela de Partidas precisa exibir abertura, contagem de lances, status de análise e precisões logo na listagem, e recarrega a cada partida concluída. Calcular tudo ao listar 5.000 partidas a partir do PGN e do JSON de avaliações custava cerca de 910 ms por listagem, e adicionar colunas ao final de `games`/`analyses` custava o triplo de uma tabela separada porque o SQLite percorre os textos longos.

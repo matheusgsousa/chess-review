@@ -1,7 +1,7 @@
 # Spec: P9 — Partidas com filtros, sincronização por período e análise em lote
 
 - **Data:** 2026-12-23
-- **Status:** Em implementação (Parte A implementada; Parte B pendente)
+- **Status:** Implementada
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p9-redesign-partidas.md](../plans/2026-12-23-p9-redesign-partidas.md)
 
@@ -308,7 +308,7 @@ impl AppService<'_> {
 }
 ```
 
-- `Err` só quando nada foi buscado: sem usuário, usuário não encontrado ou falha antes do primeiro mês concluído. Depois disso, `Ok` com `interrupted`.
+- `Err` só quando nada foi buscado: sem usuário, usuário não encontrado ou falha antes do primeiro mês concluído. Cancelar (mesmo antes do primeiro mês concluído) ou falhar depois do primeiro mês devolve `Ok` com `interrupted`.
 - `total_games` conta as partidas lidas nesta busca. Os meses pulados por estarem fechados não entram em `months_total`.
 - O download acontece **fora** da transação. As partidas do mês e a linha em `sync_months` entram na mesma transação.
 - `HttpSource`: `http_status_as_error(false)`, para ler o status e `Retry-After`; tempo máximo de 60 s por requisição; corpo de até 64 MB.

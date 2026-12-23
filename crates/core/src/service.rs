@@ -2,7 +2,7 @@
 
 use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{
-    sync_with_source, ChessComSource, SyncError, SyncOutcome, SyncProgress, SyncRange, SyncReport,
+    sync_with_source, ChessComSource, SyncError, SyncProgress, SyncRange, SyncReport,
 };
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
@@ -53,7 +53,7 @@ impl Default for Settings {
     }
 }
 
-pub const SUMMARY_VERSION: u32 = 1;
+pub const SUMMARY_VERSION: u32 = 2;
 const SUMMARY_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -274,7 +274,7 @@ impl<'a> AppService<'a> {
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        match sync_with_source(
+        Ok(sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
@@ -282,10 +282,7 @@ impl<'a> AppService<'a> {
             now,
             cancel,
             on_progress,
-        )? {
-            SyncOutcome::Completed(report) => Ok(report),
-            SyncOutcome::CancelledBeforeFirstMonth => Err(ServiceError::Cancelled),
-        }
+        )?)
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {
@@ -293,15 +290,13 @@ impl<'a> AppService<'a> {
     }
 
     pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
-        while self.store.populate_summaries_batch(
+        let summaries = self.store.populate_and_list_game_summaries(
             SUMMARY_VERSION,
             SUMMARY_BATCH_SIZE,
             |pgn, evals_json| compute_summary(pgn, evals_json, self.book),
-        )? > 0
-        {}
+        )?;
 
         let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
-        let summaries = self.store.list_game_summaries()?;
         Ok(summaries
             .into_iter()
             .map(|row| game_row_from_summary(row, &user))
@@ -323,24 +318,37 @@ impl<'a> AppService<'a> {
         game_id: i64,
         engine: &mut dyn Engine,
         cancel: Arc<AtomicBool>,
+        on_progress: impl FnMut(usize, usize),
+    ) -> Result<(), ServiceError> {
+        self.analyse_game_measured(game_id, engine, cancel, on_progress)
+            .map(|_| ())
+    }
+
+    /// Analisa a partida e devolve quantas posições novas foram analisadas nesta rodada.
+    pub fn analyse_game_measured(
+        &self,
+        game_id: i64,
+        engine: &mut dyn Engine,
+        cancel: Arc<AtomicBool>,
         mut on_progress: impl FnMut(usize, usize),
-    ) -> Result<ReviewPayload, ServiceError> {
-        let (game, pgn) = self.load_game(game_id)?;
+    ) -> Result<usize, ServiceError> {
+        let (game, _pgn) = self.load_game(game_id)?;
         let fens = collect_fens(&game);
         let total = fens.len();
 
         let existing = self.store.get_analysis(game_id)?;
         if let Some(ref evals) = existing {
             if evals.len() == total {
-                return self.build_review_payload(game_id, &game, pgn, Some(evals));
+                return Ok(0);
             }
         }
 
         let settings = self.get_settings()?;
         let limit = Limit::Depth(settings.depth);
         let mut evals = existing.filter(|e| e.len() < total).unwrap_or_default();
+        let initial_len = evals.len();
 
-        for fen in &fens[evals.len()..] {
+        for fen in &fens[initial_len..] {
             if cancel.load(Ordering::Relaxed) {
                 if !evals.is_empty() {
                     self.store.save_analysis(game_id, &evals)?;
@@ -362,7 +370,7 @@ impl<'a> AppService<'a> {
         }
 
         self.store.save_analysis(game_id, &evals)?;
-        self.build_review_payload(game_id, &game, pgn, Some(&evals))
+        Ok(evals.len() - initial_len)
     }
 
     /// Partida e o PGN de onde ela saiu.

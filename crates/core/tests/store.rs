@@ -227,3 +227,167 @@ fn migration_2_cleans_nonstandard_fen_analyses_and_triggers_clear_summaries() {
     store.save_analysis(3, &[an(15)]).unwrap(); // UPDATE trigger
     assert_eq!(count_summary(3), 0);
 }
+
+fn create_v1_db(path: &std::path::Path, num_games: usize) {
+    let mut conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE games (
+            id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+            white TEXT NOT NULL, black TEXT NOT NULL,
+            white_elo INTEGER, black_elo INTEGER,
+            result TEXT NOT NULL, date TEXT, link TEXT, time_control TEXT,
+            pgn TEXT NOT NULL
+         );
+         CREATE TABLE analyses (
+            game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+            evals_json TEXT NOT NULL
+         );
+         CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    if num_games > 0 {
+        let eval_json = serde_json::to_string(&vec![an(10)]).unwrap();
+        let tx = conn.transaction().unwrap();
+        for i in 0..num_games {
+            tx.execute(
+                "INSERT INTO games (key, white, black, result, date, pgn)
+                 VALUES (?1, 'JogadorA', 'JogadorB', '1-0', '2026.12.01', ?2)",
+                rusqlite::params![format!("k{i}"), SAMPLE],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO analyses VALUES (?1, ?2)",
+                rusqlite::params![i as i64 + 1, eval_json],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+}
+
+#[test]
+fn concurrent_open_with_barrier_on_v1_and_new_db_succeeds() {
+    use std::sync::{Arc, Barrier};
+
+    for (label, setup_v1, num_games) in [
+        ("new_db", false, 0usize),
+        ("v1_empty", true, 0usize),
+        ("v1_populated", true, 100usize),
+    ] {
+        for round in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let db_path = dir.path().join("chess-review.db");
+            if setup_v1 {
+                create_v1_db(&db_path, num_games);
+            }
+
+            let threads = 4;
+            let barrier = Arc::new(Barrier::new(threads));
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let p = db_path.clone();
+                    let b = barrier.clone();
+                    std::thread::spawn(move || {
+                        b.wait();
+                        Store::open(&p).map(|_| ())
+                    })
+                })
+                .collect();
+
+            for h in handles {
+                h.join()
+                    .unwrap()
+                    .unwrap_or_else(|e| panic!("{label} round {round} failed: {e}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn staggered_open_on_v1_db_succeeds() {
+    for ms in [0u64, 2, 5, 10] {
+        for round in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let db_path = dir.path().join("chess-review.db");
+            create_v1_db(&db_path, 50);
+
+            let p2 = db_path.clone();
+            let h = std::thread::spawn(move || Store::open(&p2).map(|_| ()));
+            if ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            let r1 = Store::open(&db_path).map(|_| ());
+            let r2 = h.join().unwrap();
+            r1.unwrap_or_else(|e| panic!("stagger {ms}ms round {round} main failed: {e}"));
+            r2.unwrap_or_else(|e| panic!("stagger {ms}ms round {round} spawned failed: {e}"));
+        }
+    }
+}
+
+#[test]
+fn list_game_summaries_does_not_drop_games_when_summary_deleted_by_trigger() {
+    let store = Store::open_in_memory().unwrap();
+    import_pgn(&store, SAMPLE).unwrap();
+    let book = OpeningBook::empty();
+    let id = AppService::new(&store, &book).list_games().unwrap()[0].id;
+    store.save_analysis(id, &[an(10)]).unwrap();
+    assert_eq!(store.list_game_summaries().unwrap().len(), 1);
+}
+
+#[test]
+fn concurrent_list_games_with_save_analysis_never_omits_games() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chess-review.db");
+    create_v1_db(&db_path, 30);
+    drop(Store::open(&db_path).unwrap());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let p2 = db_path.clone();
+    let st2 = stop.clone();
+    let writer = std::thread::spawn(move || {
+        let s = Store::open(&p2).unwrap();
+        let mut i = 0i64;
+        while !st2.load(Ordering::Relaxed) {
+            let _ = s.save_analysis(1 + (i % 30), &[an(10)]);
+            i += 1;
+        }
+    });
+
+    let store = Store::open(&db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    for _ in 0..80 {
+        let rows = svc.list_games().unwrap();
+        assert_eq!(
+            rows.len(),
+            30,
+            "list_games omitted games during concurrent save_analysis"
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+}
+
+#[test]
+fn list_game_summaries_orders_unknown_dates_after_known_dates() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    for d in ["2026.12.20", "????.??.??", "2020.01.01"] {
+        svc.import_pgn(&format!(
+            "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Date \"{d}\"]\n\n1. e4 *\n"
+        ))
+        .unwrap();
+    }
+    let dates: Vec<String> = svc
+        .list_games()
+        .unwrap()
+        .into_iter()
+        .map(|g| g.date.unwrap_or_default())
+        .collect();
+    assert_eq!(dates, vec!["2026.12.20", "2020.01.01", "????.??.??"]);
+}

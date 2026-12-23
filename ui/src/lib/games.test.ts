@@ -5,8 +5,11 @@ import {
   defaultGamesFilters,
   filterAvailability,
   filterGames,
+  formatBatchEstimate,
   formatCounters,
+  pendingBatchGames,
   pliesToMoves,
+  remainingPositions,
 } from "./games";
 
 function row(overrides: Partial<GameRow> = {}): GameRow {
@@ -81,5 +84,30 @@ describe("lib/games", () => {
     expect(pliesToMoves(56)).toBe(28);
     expect(pliesToMoves(1)).toBe(1);
     expect(pliesToMoves(0)).toBe(0);
+  });
+
+  it("seleciona partidas pendentes e parciais para lote na ordem filtrada e calcula posições restantes", () => {
+    const games = [
+      row({ id: 1, ply_count: 20, analysis: { status: "complete", accuracy_white: 90, accuracy_black: 80 } }),
+      row({ id: 2, ply_count: 20, analysis: { status: "none" } }),
+      row({ id: 3, ply_count: 69, analysis: { status: "partial", done: 12, total: 70 } }),
+      row({ id: 4, ply_count: 0, analysis: { status: "none" } }),
+      row({ id: 5, ply_count: null, analysis: { status: "unsupported" } }),
+    ];
+
+    const batch = pendingBatchGames(games);
+    expect(batch.map((g) => g.id)).toEqual([2, 3]);
+    // 2: 20 + 1 = 21; 3: (69 + 1) - 12 = 58 => 79
+    expect(remainingPositions(batch)).toBe(79);
+  });
+
+  it("formata a estimativa do lote com e sem ritmo medido", () => {
+    const games = [row({ id: 1, ply_count: 59, analysis: { status: "none" } })]; // 60 posições
+    expect(formatBatchEstimate(games, null)).toBe(
+      "O tempo depende do computador. Num desktop rápido, cerca de 20 s por partida.",
+    );
+    expect(formatBatchEstimate(games, 500)).toBe("Cerca de 30 s neste computador.");
+    expect(formatBatchEstimate(games, 2_000)).toBe("Cerca de 2 min neste computador.");
+    expect(formatBatchEstimate(games, 140_000)).toBe("Cerca de 2 h 20 min neste computador.");
   });
 });

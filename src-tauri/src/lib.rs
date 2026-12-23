@@ -1,4 +1,4 @@
-use chess_review_core::analyses::AnalysisRegistry;
+use chess_review_core::analyses::{AnalysisQueue, Ended, QueueEvent, QueueSnapshot};
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{HttpSource, SyncRange, SyncReport};
 use chess_review_core::data_dir::prepare_db;
@@ -23,7 +23,7 @@ const STOP_ANALYSES_TIMEOUT: Duration = Duration::from_secs(30);
 struct AppState {
     db_path: PathBuf,
     book: Arc<OpeningBook>,
-    analyses: AnalysisRegistry,
+    analyses: Arc<AnalysisQueue>,
     sync_lock: Mutex<Option<Arc<AtomicBool>>>,
 }
 
@@ -44,6 +44,12 @@ struct ProgressPayload {
     game_id: i64,
     done: usize,
     total: usize,
+}
+
+#[derive(Clone, Serialize)]
+struct QueueEventPayload {
+    snapshot: QueueSnapshot,
+    ended: Option<Ended>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -214,58 +220,30 @@ fn get_review(state: State<'_, AppState>, game_id: i64) -> Result<ReviewPayload,
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn analyse_game(
-    app: AppHandle,
+fn enqueue_analyses(
     state: State<'_, AppState>,
-    game_id: i64,
-) -> Result<ReviewPayload, String> {
-    let running = state.analyses.begin(game_id).map_err(|e| e.to_string())?;
-    let db_path = state.db_path.clone();
-    let app_for_task = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        // Primeira variável: só é solta depois que o Stockfish fecha.
-        let running = running;
-        let store = open_store(&db_path)?;
-        let book = OpeningBook::embedded();
-        let svc = AppService::new(&store, &book);
-        let settings = svc.get_settings().map_err(|e| e.to_string())?;
-        let (resolved, _) = resolve_with_source(&app_for_task, &settings.stockfish_path);
-        let engine_path = resolved.ok_or_else(|| {
-            "Stockfish não encontrado. Acesse Configurações e informe o executável.".to_string()
-        })?;
-        let mut engine = UciEngine::spawn(
-            &engine_path,
-            EngineOptions {
-                threads: settings.threads,
-                hash_mb: settings.hash_mb,
-                ..Default::default()
-            },
-        )
-        .map_err(|e| e.to_string())?;
-        svc.analyse_game(
-            game_id,
-            &mut engine,
-            running.cancel_flag(),
-            |done, total| {
-                let _ = app.emit(
-                    "analysis-progress",
-                    ProgressPayload {
-                        game_id,
-                        done,
-                        total,
-                    },
-                );
-            },
-        )
+    game_ids: Vec<i64>,
+    urgent: bool,
+) -> Result<(), String> {
+    state
+        .analyses
+        .enqueue(&game_ids, urgent)
         .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("erro interno na análise: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
 fn cancel_analysis(state: State<'_, AppState>, game_id: i64) {
     state.analyses.cancel(game_id);
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn cancel_all_analyses(state: State<'_, AppState>) {
+    state.analyses.cancel_all();
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn get_analysis_queue(state: State<'_, AppState>) -> QueueSnapshot {
+    state.analyses.snapshot()
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -442,10 +420,54 @@ pub fn run() {
             if let Some(warning) = &db.warning {
                 eprintln!("{warning}");
             }
+            Store::open(&db.path)?;
+            let app_for_engine = app.handle().clone();
+            let app_for_events = app.handle().clone();
+            let analyses = Arc::new(AnalysisQueue::start(
+                db.path.clone(),
+                Box::new(move |settings| {
+                    let (resolved, _) =
+                        resolve_with_source(&app_for_engine, &settings.stockfish_path);
+                    let engine_path = resolved.ok_or_else(|| {
+                        "Stockfish não encontrado. Acesse Configurações e informe o executável."
+                            .to_string()
+                    })?;
+                    let engine = UciEngine::spawn(
+                        &engine_path,
+                        EngineOptions {
+                            threads: settings.threads,
+                            hash_mb: settings.hash_mb,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(Box::new(engine))
+                }),
+                move |event| match event {
+                    QueueEvent::Progress {
+                        game_id,
+                        done,
+                        total,
+                    } => {
+                        let _ = app_for_events.emit(
+                            "analysis-progress",
+                            ProgressPayload {
+                                game_id,
+                                done,
+                                total,
+                            },
+                        );
+                    }
+                    QueueEvent::Changed { snapshot, ended } => {
+                        let _ = app_for_events
+                            .emit("analysis-queue", QueueEventPayload { snapshot, ended });
+                    }
+                },
+            ));
             app.manage(AppState {
                 db_path: db.path,
                 book: Arc::new(OpeningBook::embedded()),
-                analyses: AnalysisRegistry::default(),
+                analyses,
                 sync_lock: Mutex::new(None),
             });
             Ok(())
@@ -457,8 +479,10 @@ pub fn run() {
             import_pgn_file,
             list_games,
             get_review,
-            analyse_game,
+            enqueue_analyses,
             cancel_analysis,
+            cancel_all_analyses,
+            get_analysis_queue,
             get_settings,
             save_settings,
             probe_engine,

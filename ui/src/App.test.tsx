@@ -103,7 +103,16 @@ describe("App", () => {
       vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue({
+        revision: 0,
+        running: null,
+        queued: [],
+        batch: null,
+        ms_per_position: null,
+        stopped: null,
+      });
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
     });
 
@@ -154,26 +163,32 @@ describe("App", () => {
     const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
     const goTo = (name: string) => userEvent.click(within(nav()).getByRole("button", { name }));
     const find = (name: string) => screen.findByRole("button", { name });
+    let emitQueue: (event: tauriApi.AnalysisQueueEvent) => void;
     let emit: (progress: tauriApi.AnalysisProgress) => void;
-    let finish: () => void;
-    let fail: (reason: string) => void;
+    const emptySnapshot: tauriApi.QueueSnapshot = {
+      revision: 0,
+      running: null,
+      queued: [],
+      batch: null,
+      ms_per_position: null,
+      stopped: null,
+    };
 
     beforeEach(() => {
       vi.mocked(tauriApi.getSettings).mockResolvedValue(settings);
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+      vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
+      vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+        emitQueue = handler;
+        return () => {};
+      });
       vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
         emit = handler;
         return () => {};
       });
-      vi.mocked(tauriApi.analyseGame).mockImplementation(
-        (id) =>
-          new Promise((resolve, reject) => {
-            finish = () => resolve(analysedReviewOf(id));
-            fail = reject;
-          }),
-      );
     });
 
     async function startAnalysis() {
@@ -186,12 +201,18 @@ describe("App", () => {
     it("continua ao sair da Revisão e voltar, sem começar outra", async () => {
       await startAnalysis();
       await goTo("Partidas");
-      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 7, done: 0, total: 2 } },
+          ended: null,
+        });
+        emit({ game_id: 7, done: 1, total: 2 });
+      });
       await goTo("Revisão");
 
       expect(await screen.findByText(/1 \/ 2/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Analisar partida" })).not.toBeInTheDocument();
-      expect(tauriApi.analyseGame).toHaveBeenCalledOnce();
+      expect(tauriApi.enqueueAnalyses).toHaveBeenCalledOnce();
 
       await userEvent.click(await find("Cancelar análise"));
       expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(7);
@@ -203,7 +224,13 @@ describe("App", () => {
       await userEvent.click(await screen.findByRole("button", { name: /Oponente8/ }));
 
       expect(await find("Analisar partida")).toBeInTheDocument();
-      act(() => emit({ game_id: 7, done: 1, total: 2 }));
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 7, done: 0, total: 2 } },
+          ended: null,
+        });
+        emit({ game_id: 7, done: 1, total: 2 });
+      });
       expect(screen.queryByText(/1 \/ 2/)).not.toBeInTheDocument();
     });
 
@@ -211,7 +238,12 @@ describe("App", () => {
       await startAnalysis();
       await goTo("Configurações");
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
-      await act(async () => finish());
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "finished" } },
+        }),
+      );
       await goTo("Revisão");
 
       expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
@@ -222,7 +254,12 @@ describe("App", () => {
     it("concluída com a Revisão aberta, mostra o resultado", async () => {
       await startAnalysis();
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => analysedReviewOf(id));
-      await act(async () => finish());
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "finished" } },
+        }),
+      );
 
       expect(await screen.findByText(/91[.,]5/)).toBeInTheDocument();
     });
@@ -230,7 +267,12 @@ describe("App", () => {
     it("mostra a falha ao voltar, e ela some ao analisar de novo", async () => {
       await startAnalysis();
       await goTo("Partidas");
-      await act(async () => fail("motor encerrou"));
+      await act(async () =>
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "failed", message: "motor encerrou" } },
+        }),
+      );
       await goTo("Revisão");
 
       expect(await screen.findByRole("alert")).toHaveTextContent("motor encerrou");
@@ -238,7 +280,7 @@ describe("App", () => {
 
       expect(await find("Cancelar análise")).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(tauriApi.analyseGame).toHaveBeenCalledTimes(2);
+      expect(tauriApi.enqueueAnalyses).toHaveBeenCalledTimes(2);
     });
 
     it("se o cancelamento falhar, avisa e a análise continua", async () => {
@@ -256,7 +298,9 @@ describe("App", () => {
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
       vi.mocked(tauriApi.syncGames).mockResolvedValue({
         new_games: 0,
         total_games: 2,
@@ -305,7 +349,9 @@ describe("App", () => {
       ]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
       vi.mocked(tauriApi.syncGames).mockResolvedValue({
         new_games: 0,
         total_games: 2,
@@ -488,6 +534,199 @@ describe("App", () => {
         expect(screen.getByText("Baixando atualização...")).toBeInTheDocument();
         expect(newer.download).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("correções P9 Parte A e fila na lista", () => {
+    const nav = () => screen.getByRole("navigation", { name: "Navegação principal" });
+    const goTo = (name: string) => userEvent.click(within(nav()).getByRole("button", { name }));
+    const emptySnapshot: tauriApi.QueueSnapshot = {
+      revision: 0,
+      running: null,
+      queued: [],
+      batch: null,
+      ms_per_position: null,
+      stopped: null,
+    };
+    const report: tauriApi.SyncReport = {
+      new_games: 0,
+      total_games: 0,
+      skipped_variants: 0,
+      skipped_unreadable: 0,
+      months_done: 1,
+      months_total: 1,
+      interrupted: null,
+    };
+
+    beforeEach(() => {
+      vi.mocked(tauriApi.getAppInfo).mockResolvedValue({ version: "0.3.0", can_self_update: false });
+      vi.mocked(tauriApi.checkForAppUpdate).mockResolvedValue({
+        appInfo: { version: "0.3.0", can_self_update: false },
+        update: null,
+      });
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorA" });
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.syncGames).mockResolvedValue(report);
+      vi.mocked(tauriApi.cancelSync).mockResolvedValue();
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisQueue).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.getAnalysisQueue).mockResolvedValue(emptySnapshot);
+      vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
+      vi.mocked(tauriApi.saveSettings).mockResolvedValue();
+    });
+
+    it("A troca de usuário durante a sincronização cancela a antiga e busca o novo depois", async () => {
+      let finish!: (r: tauriApi.SyncReport) => void;
+      vi.mocked(tauriApi.syncGames).mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+      render(<App />);
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
+
+      await goTo("Configurações");
+      const input = await screen.findByLabelText(/Usuário do chess\.com/i);
+      await userEvent.clear(input);
+      await userEvent.type(input, "JogadorB");
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorB" });
+      await userEvent.click(screen.getByRole("button", { name: "Salvar configurações" }));
+      await screen.findByText(/salvas com sucesso/);
+      expect(tauriApi.cancelSync).toHaveBeenCalledOnce();
+
+      await act(async () => finish({ ...report, interrupted: { kind: "cancelled" } }));
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(2));
+    });
+
+    it("B falha da análise na linha aparece na lista", async () => {
+      let emitQueue!: (e: tauriApi.AnalysisQueueEvent) => void;
+      vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (h) => {
+        emitQueue = h;
+        return () => {};
+      });
+      render(<App />);
+      await userEvent.click((await screen.findAllByRole("button", { name: "Analisar" }))[0]);
+      await waitFor(() => expect(tauriApi.enqueueAnalyses).toHaveBeenCalledWith([7], true));
+
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "failed", message: "Stockfish não encontrado" } },
+        });
+      });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Stockfish não encontrado");
+    });
+
+    it("C falha no meio recarrega a lista (parcial)", async () => {
+      let emitQueue!: (e: tauriApi.AnalysisQueueEvent) => void;
+      vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (h) => {
+        emitQueue = h;
+        return () => {};
+      });
+      render(<App />);
+      await screen.findAllByRole("button", { name: "Analisar" });
+      await waitFor(() => expect(tauriApi.listGames).toHaveBeenCalledTimes(2));
+
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), analysis: { status: "partial", done: 5, total: 21 } },
+        gameRow(8),
+      ]);
+      await userEvent.click(screen.getAllByRole("button", { name: "Analisar" })[0]);
+      act(() => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "failed", message: "motor encerrou" } },
+        });
+      });
+
+      expect(await screen.findByRole("button", { name: "Continuar" })).toBeInTheDocument();
+    });
+
+    it("D linha fora do filtro ao terminar: a lista recarrega", async () => {
+      let emitQueue!: (e: tauriApi.AnalysisQueueEvent) => void;
+      vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (h) => {
+        emitQueue = h;
+        return () => {};
+      });
+      render(<App />);
+      await userEvent.click((await screen.findAllByRole("button", { name: "Analisar" }))[0]);
+      const search = screen.getByPlaceholderText(/Buscar por oponente/);
+      await userEvent.type(search, "Oponente8");
+
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), analysis: { status: "complete", accuracy_white: 90, accuracy_black: 80 } },
+        gameRow(8),
+      ]);
+      await act(async () => {
+        emitQueue({
+          snapshot: { ...emptySnapshot, revision: 1 },
+          ended: { game_id: 7, outcome: { kind: "finished" } },
+        });
+      });
+
+      await userEvent.clear(search);
+      expect(await screen.findByRole("button", { name: /Revisar/ })).toBeInTheDocument();
+    });
+
+    it("E exibe o motivo do filtro desabilitado em texto visível ligado por aria-describedby", async () => {
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), user_color: null, user_result: null },
+      ]);
+
+      render(<App />);
+      await screen.findByText("Oponente7");
+
+      const reasons = screen.getAllByText(/Nenhuma partida com o usuário configurado/);
+      expect(reasons.length).toBeGreaterThan(0);
+
+      const group = screen.getByRole("group", { name: "Cor" });
+      const describedBy = group.getAttribute("aria-describedby");
+      expect(describedBy).toBeTruthy();
+      expect(document.getElementById(describedBy!)).toHaveTextContent(
+        /Nenhuma partida com o usuário configurado/,
+      );
+    });
+
+    it("H preserva Mostrar mais (> 100 linhas) e scrollTop ao ir à Revisão e voltar", async () => {
+      vi.mocked(tauriApi.listGames).mockResolvedValue(
+        Array.from({ length: 150 }, (_, i) => gameRow(i + 1)),
+      );
+      vi.mocked(tauriApi.getReview).mockRejectedValue("sem revisão");
+
+      const { container } = render(<App />);
+      await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais" }));
+
+      const page = () => container.querySelector(".page")!;
+      act(() => {
+        page().scrollTop = 700;
+        page().dispatchEvent(new Event("scroll"));
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: /Oponente150/ }));
+      await userEvent.click(
+        within(screen.getByRole("navigation")).getByRole("button", { name: "Partidas" }),
+      );
+
+      expect(await screen.findByRole("button", { name: /Oponente150/ })).toBeInTheDocument();
+      expect(page().scrollTop).toBe(700);
+    });
+
+    it("I cancelar sincronização antes do primeiro mês não vira alerta de erro", async () => {
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 0,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 0,
+        months_total: 1,
+        interrupted: { kind: "cancelled" },
+      });
+
+      render(<App />);
+      await screen.findByText("Oponente7");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Sincronizar" })).toBeEnabled(),
+      );
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
 });

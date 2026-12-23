@@ -111,14 +111,27 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(mut conn: Connection) -> Result<Self, StoreError> {
+    fn init(conn: Connection) -> Result<Self, StoreError> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            let tx = conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", (i + 1) as u32)?;
-            tx.commit()?;
+        if (version as usize) < MIGRATIONS.len() {
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+            let res = (|| -> Result<(), StoreError> {
+                let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+                    conn.execute_batch(sql)?;
+                    conn.pragma_update(None, "user_version", (i + 1) as u32)?;
+                }
+                Ok(())
+            })();
+            match res {
+                Ok(()) => conn.execute_batch("COMMIT")?,
+                Err(err) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    return Err(err);
+                }
+            }
         }
         Ok(Self { conn })
     }
@@ -138,6 +151,53 @@ impl Store {
         Ok(n > 0)
     }
 
+    fn populate_missing_in_tx(
+        &self,
+        version: u32,
+        limit: usize,
+        compute: &impl Fn(&str, Option<&str>) -> SummaryOutput,
+    ) -> Result<usize, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.id, g.pgn, a.evals_json
+               FROM games g
+               LEFT JOIN analyses a ON a.game_id = g.id
+               LEFT JOIN game_summaries s ON s.game_id = g.id
+              WHERE s.game_id IS NULL OR s.version != ?1
+              ORDER BY g.id
+              LIMIT ?2",
+        )?;
+        let pending: Vec<(i64, String, Option<String>)> = stmt
+            .query_map(params![version, limit as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+
+        if pending.is_empty() {
+            return Ok(0);
+        }
+
+        let mut insert = self.conn.prepare(
+            "INSERT OR REPLACE INTO game_summaries
+                (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?;
+        for (game_id, pgn, evals_json) in &pending {
+            let s = compute(pgn, evals_json.as_deref());
+            insert.execute(params![
+                game_id,
+                version,
+                s.ply_count,
+                s.eco,
+                s.opening,
+                s.analysed_positions,
+                s.accuracy_white,
+                s.accuracy_black,
+            ])?;
+        }
+        Ok(pending.len())
+    }
+
     /// Preenche até `limit` resumos ausentes ou com versão diferente em uma transação `IMMEDIATE`.
     pub fn populate_summaries_batch(
         &self,
@@ -146,48 +206,7 @@ impl Store {
         compute: impl Fn(&str, Option<&str>) -> SummaryOutput,
     ) -> Result<usize, StoreError> {
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let res = (|| -> Result<usize, StoreError> {
-            let mut stmt = self.conn.prepare(
-                "SELECT g.id, g.pgn, a.evals_json
-                   FROM games g
-                   LEFT JOIN analyses a ON a.game_id = g.id
-                   LEFT JOIN game_summaries s ON s.game_id = g.id
-                  WHERE s.game_id IS NULL OR s.version != ?1
-                  ORDER BY g.id
-                  LIMIT ?2",
-            )?;
-            let pending: Vec<(i64, String, Option<String>)> = stmt
-                .query_map(params![version, limit as i64], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect::<Result<_, _>>()?;
-            drop(stmt);
-
-            if pending.is_empty() {
-                return Ok(0);
-            }
-
-            let mut insert = self.conn.prepare(
-                "INSERT OR REPLACE INTO game_summaries
-                    (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            )?;
-            for (game_id, pgn, evals_json) in &pending {
-                let s = compute(pgn, evals_json.as_deref());
-                insert.execute(params![
-                    game_id,
-                    version,
-                    s.ply_count,
-                    s.eco,
-                    s.opening,
-                    s.analysed_positions,
-                    s.accuracy_white,
-                    s.accuracy_black,
-                ])?;
-            }
-            Ok(pending.len())
-        })();
-
+        let res = self.populate_missing_in_tx(version, limit, &compute);
         match res {
             Ok(n) => {
                 self.conn.execute_batch("COMMIT")?;
@@ -200,13 +219,43 @@ impl Store {
         }
     }
 
+    /// Preenche os resumos pendentes e lista todas as partidas em leitura consistente.
+    pub fn populate_and_list_game_summaries(
+        &self,
+        version: u32,
+        batch_size: usize,
+        compute: impl Fn(&str, Option<&str>) -> SummaryOutput,
+    ) -> Result<Vec<GameSummaryRow>, StoreError> {
+        loop {
+            let filled = self.populate_summaries_batch(version, batch_size, &compute)?;
+            if filled < batch_size {
+                break;
+            }
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<Vec<GameSummaryRow>, StoreError> {
+            while self.populate_missing_in_tx(version, batch_size, &compute)? > 0 {}
+            self.list_game_summaries()
+        })();
+        match res {
+            Ok(rows) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(rows)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
+
     pub fn list_game_summaries(&self) -> Result<Vec<GameSummaryRow>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.time_control,
-                    s.ply_count, s.eco, s.opening, s.analysed_positions, s.accuracy_white, s.accuracy_black
+                    s.ply_count, s.eco, s.opening, COALESCE(s.analysed_positions, 0), s.accuracy_white, s.accuracy_black
                FROM games g
-               JOIN game_summaries s ON s.game_id = g.id
-              ORDER BY g.date DESC, g.id DESC",
+               LEFT JOIN game_summaries s ON s.game_id = g.id
+              ORDER BY CASE WHEN g.date GLOB '[0-9][0-9][0-9][0-9]*' THEN 0 ELSE 1 END, g.date DESC, g.id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(GameSummaryRow {

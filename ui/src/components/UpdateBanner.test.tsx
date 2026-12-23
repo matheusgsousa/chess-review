@@ -190,7 +190,7 @@ describe("UpdateBanner", () => {
 
   describe("com análise em andamento", () => {
     const warning =
-      "Há uma análise em andamento. Atualizar agora vai interrompê-la; o que já foi analisado será salvo.";
+      "Há análises em andamento. Atualizar agora vai interrompê-las; o que já foi analisado será salvo, e o resto continua pendente.";
 
     it("pergunta antes de baixar, e Depois não baixa nem interrompe", async () => {
       const user = userEvent.setup();

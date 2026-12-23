@@ -4,7 +4,7 @@ Conferido por [`crates/core/tests/banco_de_dados.rs`](../crates/core/tests/banco
 
 ## Convenções
 
-- Banco SQLite local (`app.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `2`).
+- Banco SQLite local (`chess-review.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `2`).
 - Datas de partidas (`games.date`) em texto `AAAA.MM.DD` (como no PGN); instantes de sincronização (`sync_months.synced_at`) em segundos Unix (UTC).
 - Avaliações e configurações não têm exclusão lógica; exclusão de uma partida remove em cascata sua linha em `analyses` e `game_summaries`.
 
@@ -30,7 +30,7 @@ erDiagram
 ### `games`
 Partidas importadas de PGN ou sincronizadas do chess.com.
 
-- **Quem grava:** `Store::insert_game_if_new` (via `import_pgn` e `sync_games`) e `Store::merge_from`.
+- **Quem grava:** `Store::insert_game_if_new` (via `import_pgn` e `sync_games`), `Store::save_month_games` (via `sync_games`) e `Store::merge_from`.
 - **Quem lê:** `AppService::list_games`, `AppService::get_review`, `AppService::analyse_game` e `Store::game_pgn`.
 - **Regras:** `key` é única (`UNIQUE`); é o `Link` do PGN quando existe, ou um hash FNV-1a do conteúdo.
 
@@ -100,5 +100,5 @@ Preferências locais da aplicação em pares chave-valor.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
-| `key` | `text` | não | Nome da configuração (`stockfish_path`, `depth`, `threads`, `hash_mb`, `chesscom_user`). |
+| `key` | `text` | sim | Nome da configuração (`stockfish_path`, `depth`, `threads`, `hash_mb`, `chesscom_user`, `analysis_pace`). (No SQLite, `TEXT PRIMARY KEY` sem `NOT NULL` aceita `NULL`.) |
 | `value` | `text` | não | Valor serializado em texto. |

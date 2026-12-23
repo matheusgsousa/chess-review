@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 interface Option<T extends string> {
   value: T;
   label: string;
@@ -22,10 +24,18 @@ export function Segmented<T extends string>({
   disabled = false,
   disabledReason = null,
 }: Props<T>) {
+  const reasonId = useId();
+  const showReason = disabled && Boolean(disabledReason);
+
   return (
-    <div className="segmented-field" title={disabled && disabledReason ? disabledReason : undefined}>
+    <div className="segmented-field" title={showReason ? disabledReason! : undefined}>
       {showLabel && <span className="segmented-field__label">{label}</span>}
-      <div className="segmented" role="group" aria-label={label}>
+      <div
+        className="segmented"
+        role="group"
+        aria-label={label}
+        aria-describedby={showReason ? reasonId : undefined}
+      >
         {options.map((o) => (
           <button
             key={o.value}
@@ -39,6 +49,11 @@ export function Segmented<T extends string>({
           </button>
         ))}
       </div>
+      {showReason && (
+        <span id={reasonId} className="segmented-field__reason">
+          {disabledReason}
+        </span>
+      )}
     </div>
   );
 }

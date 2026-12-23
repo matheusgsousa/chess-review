@@ -50,6 +50,14 @@ export function formatSkippedNotice(variants: number, unreadable: number): strin
 function formatSyncOutcome(report: SyncReport, isAuto: boolean): { status: string | null; error: string | null } {
   const skipped = formatSkippedNotice(report.skipped_variants, report.skipped_unreadable);
   if (report.interrupted) {
+    if (
+      report.interrupted.kind === "cancelled" &&
+      report.months_done === 0 &&
+      report.new_games === 0 &&
+      !skipped
+    ) {
+      return { status: null, error: null };
+    }
     const saved = `${report.new_games} nova(s) partida(s) salva(s)`;
     const base =
       report.interrupted.kind === "cancelled"
@@ -79,7 +87,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [gamesRevision, setGamesRevision] = useState(0);
 
   const inFlight = useRef(false);
+  const mounted = useRef(true);
   const lastUser = useRef<string | null>(null);
+  const pendingAutoSync = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const runSync = useCallback(async (range: SyncRange, isAuto: boolean) => {
     if (inFlight.current) return;
@@ -92,6 +109,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     let unlisten: (() => void) | undefined;
     try {
       const settings = await getSettings();
+      if (!mounted.current) return;
       const user = settings.chesscom_user.trim();
       lastUser.current = user.toLowerCase();
       if (user === "") {
@@ -101,23 +119,35 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       setNeedsUser(false);
 
       try {
-        unlisten = await onSyncProgress((p) => setProgress(p));
+        unlisten = await onSyncProgress((p) => {
+          if (mounted.current) setProgress(p);
+        });
       } catch {
         // Sem progresso em tempo real, a sincronização segue.
       }
+      if (!mounted.current) return;
 
       const report = await syncGames(range);
+      if (!mounted.current) return;
       const outcome = formatSyncOutcome(report, isAuto);
       if (outcome.status) setStatus(outcome.status);
       if (outcome.error) setError(outcome.error);
       setGamesRevision((r) => r + 1);
     } catch (err) {
-      setError(`Não foi possível sincronizar com o chess.com: ${errorMessage(err)}`);
+      if (mounted.current) {
+        setError(`Não foi possível sincronizar com o chess.com: ${errorMessage(err)}`);
+      }
     } finally {
       unlisten?.();
       inFlight.current = false;
-      setSyncing(false);
-      setProgress(null);
+      if (mounted.current) {
+        setSyncing(false);
+        setProgress(null);
+        if (pendingAutoSync.current) {
+          pendingAutoSync.current = false;
+          void runSync("recent", true);
+        }
+      }
     }
   }, []);
 
@@ -141,13 +171,19 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const normalized = user.trim().toLowerCase();
       if (normalized === "") {
         lastUser.current = "";
+        pendingAutoSync.current = false;
         setNeedsUser(true);
         return;
       }
       if (lastUser.current !== normalized) {
         lastUser.current = normalized;
         setNeedsUser(false);
-        void runSync("recent", true);
+        if (inFlight.current) {
+          pendingAutoSync.current = true;
+          void cancelSync();
+        } else {
+          void runSync("recent", true);
+        }
       }
     },
     [runSync],

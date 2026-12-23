@@ -8,10 +8,20 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ANALYSIS_CANCELLED, analyseGame, cancelAnalysis, onAnalysisProgress } from "../api/tauri";
+import {
+  cancelAllAnalyses,
+  cancelAnalysis,
+  enqueueAnalyses,
+  getAnalysisQueue,
+  onAnalysisProgress,
+  onAnalysisQueue,
+  type Ended,
+  type QueueSnapshot,
+} from "../api/tauri";
 import { errorMessage } from "./format";
 
 export type AnalysisRun =
+  | { status: "queued" }
   | { status: "running"; progress: { done: number; total: number } | null }
   | { status: "finished" }
   | { status: "cancelled" }
@@ -19,71 +29,188 @@ export type AnalysisRun =
 
 interface Analyses {
   runs: ReadonlyMap<number, AnalysisRun>;
+  queue: QueueSnapshot | null;
+  analysesRevision: number;
+  lastError: string | null;
+  clearError: () => void;
   start: (gameId: number) => void;
+  startBatch: (gameIds: number[]) => void;
+  cancelAll: () => Promise<void>;
 }
 
 const AnalysesContext = createContext<Analyses | null>(null);
 
+const EVENTS_ERROR =
+  "Não foi possível acompanhar o progresso das análises. Reinicie o aplicativo e tente novamente.";
+
 /**
- * Dono das análises em andamento. Fica acima das telas, para que trocar de tela
- * não perca o progresso nem permita começar a mesma análise duas vezes.
+ * Dono das análises em andamento e da fila. Fica acima das telas, para que
+ * trocar de tela não perca o progresso nem permita começar a mesma análise duas vezes.
  */
 export function AnalysisProvider({ children }: { children: ReactNode }) {
   const [runs, setRuns] = useState<ReadonlyMap<number, AnalysisRun>>(new Map());
-  /** Consultado na hora do clique, antes de o estado novo ser renderizado. */
-  const running = useRef(new Set<number>());
+  const [queue, setQueue] = useState<QueueSnapshot | null>(null);
+  const [analysesRevision, setAnalysesRevision] = useState(0);
+  const [lastError, setLastError] = useState<string | null>(null);
 
-  const setRun = useCallback((gameId: number, run: AnalysisRun) => {
-    setRuns((current) => new Map(current).set(gameId, run));
+  const lastSnapshotRevision = useRef(-1);
+  const runningGameId = useRef<number | null>(null);
+  const eventsFailed = useRef(false);
+
+  const clearError = useCallback(() => setLastError(null), []);
+
+  const applySnapshot = useCallback((snapshot: QueueSnapshot, ended: Ended | null) => {
+    if (snapshot.revision < lastSnapshotRevision.current) return;
+    lastSnapshotRevision.current = snapshot.revision;
+    runningGameId.current = snapshot.running?.game_id ?? null;
+    setQueue(snapshot);
+
+    setRuns((current) => {
+      const next = new Map(current);
+      const activeIds = new Set(snapshot.queued);
+      if (snapshot.running) activeIds.add(snapshot.running.game_id);
+
+      for (const [id, run] of next) {
+        if ((run.status === "queued" || run.status === "running") && !activeIds.has(id)) {
+          next.delete(id);
+        }
+      }
+      for (const id of snapshot.queued) {
+        next.set(id, { status: "queued" });
+      }
+      if (snapshot.running) {
+        const { game_id, done, total } = snapshot.running;
+        const prev = current.get(game_id);
+        const progress =
+          total > 0
+            ? { done, total }
+            : prev?.status === "running"
+              ? prev.progress
+              : null;
+        next.set(game_id, { status: "running", progress });
+      }
+      if (ended) {
+        const { game_id, outcome } = ended;
+        if (outcome.kind === "finished") {
+          next.set(game_id, { status: "finished" });
+        } else if (outcome.kind === "cancelled") {
+          next.set(game_id, { status: "cancelled" });
+        } else {
+          const message = `Não foi possível concluir a análise: ${outcome.message}`;
+          next.set(game_id, { status: "failed", message });
+          setLastError(message);
+        }
+      }
+      return next;
+    });
+
+    if (ended) {
+      setAnalysesRevision((r) => r + 1);
+    }
   }, []);
 
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | undefined;
+    let unlistenQueue: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
+
     async function listen() {
-      const stop = await onAnalysisProgress(({ game_id, done, total }) => {
+      const stopQueue = await onAnalysisQueue(({ snapshot, ended }) => {
+        if (active) applySnapshot(snapshot, ended);
+      });
+      if (!active) {
+        stopQueue();
+        return;
+      }
+      unlistenQueue = stopQueue;
+
+      const stopProgress = await onAnalysisProgress(({ game_id, done, total }) => {
         // Um evento atrasado não pode ressuscitar uma análise que já terminou.
-        if (active && running.current.has(game_id)) {
-          setRun(game_id, { status: "running", progress: { done, total } });
+        if (active && runningGameId.current === game_id) {
+          setRuns((current) =>
+            new Map(current).set(game_id, { status: "running", progress: { done, total } }),
+          );
         }
       });
-      if (active) unlisten = stop;
-      else stop();
+      if (!active) {
+        stopProgress();
+        return;
+      }
+      unlistenProgress = stopProgress;
+
+      const snapshot = await getAnalysisQueue();
+      if (active && snapshot) {
+        applySnapshot(snapshot, null);
+      }
     }
+
     listen().catch(() => {
-      // Sem os eventos, a análise segue e só o contador não aparece.
+      if (active) {
+        eventsFailed.current = true;
+      }
     });
+
     return () => {
       active = false;
-      unlisten?.();
+      unlistenQueue?.();
+      unlistenProgress?.();
     };
-  }, [setRun]);
+  }, [applySnapshot]);
 
-  const start = useCallback(
-    (gameId: number) => {
-      async function run() {
-        running.current.add(gameId);
-        setRun(gameId, { status: "running", progress: null });
-        let result: AnalysisRun = { status: "finished" };
-        try {
-          await analyseGame(gameId);
-        } catch (err) {
-          const reason = errorMessage(err);
-          result =
-            reason === ANALYSIS_CANCELLED
-              ? { status: "cancelled" }
-              : { status: "failed", message: `Não foi possível concluir a análise: ${reason}` };
-        }
-        running.current.delete(gameId);
-        setRun(gameId, result);
-      }
-      if (!running.current.has(gameId)) void run();
-    },
-    [setRun],
+  const start = useCallback((gameId: number) => {
+    setLastError(null);
+    if (eventsFailed.current) {
+      setLastError(EVENTS_ERROR);
+      setRuns((current) =>
+        new Map(current).set(gameId, { status: "failed", message: EVENTS_ERROR }),
+      );
+      return;
+    }
+    setRuns((current) => {
+      const existing = current.get(gameId);
+      if (existing?.status === "running" || existing?.status === "queued") return current;
+      return new Map(current).set(gameId, { status: "queued" });
+    });
+    enqueueAnalyses([gameId], true).catch((err) => {
+      const message = `Não foi possível concluir a análise: ${errorMessage(err)}`;
+      setLastError(message);
+      setRuns((current) => new Map(current).set(gameId, { status: "failed", message }));
+    });
+  }, []);
+
+  const startBatch = useCallback((gameIds: number[]) => {
+    setLastError(null);
+    if (eventsFailed.current) {
+      setLastError(EVENTS_ERROR);
+      return;
+    }
+    enqueueAnalyses(gameIds, false).catch((err) => {
+      setLastError(`Não foi possível iniciar a análise em lote: ${errorMessage(err)}`);
+    });
+  }, []);
+
+  const cancelAll = useCallback(() => cancelAllAnalyses(), []);
+
+  const value = useMemo(
+    () => ({
+      runs,
+      queue,
+      analysesRevision,
+      lastError,
+      clearError,
+      start,
+      startBatch,
+      cancelAll,
+    }),
+    [runs, queue, analysesRevision, lastError, clearError, start, startBatch, cancelAll],
   );
-
-  const value = useMemo(() => ({ runs, start }), [runs, start]);
   return <AnalysesContext.Provider value={value}>{children}</AnalysesContext.Provider>;
+}
+
+export function useAnalysisContext(): Analyses {
+  const analyses = useContext(AnalysesContext);
+  if (!analyses) throw new Error("useAnalysis precisa de um AnalysisProvider acima.");
+  return analyses;
 }
 
 /**
@@ -96,9 +223,7 @@ export function useAnalysis(gameId: number): {
   start: () => void;
   cancel: () => Promise<void>;
 } {
-  const analyses = useContext(AnalysesContext);
-  if (!analyses) throw new Error("useAnalysis precisa de um AnalysisProvider acima.");
-  const { runs, start } = analyses;
+  const { runs, start } = useAnalysisContext();
   return {
     run: runs.get(gameId),
     start: useCallback(() => start(gameId), [start, gameId]),

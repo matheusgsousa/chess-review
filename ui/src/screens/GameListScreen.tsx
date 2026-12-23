@@ -8,22 +8,27 @@ import {
   type FormEvent,
 } from "react";
 import {
+  cancelAnalysis,
   importPgn,
   importPgnFile,
   listGames,
   pickPgnFile,
   type GameRow,
 } from "../api/tauri";
+import { BatchBar } from "../components/games/BatchBar";
 import { GamesFilters } from "../components/games/GamesFilters";
 import { GamesTable } from "../components/games/GamesTable";
 import { Icon } from "../components/ui/Icon";
+import { useAnalysisContext } from "../lib/analysis";
 import { errorMessage } from "../lib/format";
 import {
   countGames,
   defaultGamesFilters,
   filterAvailability,
   filterGames,
+  formatBatchEstimate,
   formatCounters,
+  pendingBatchGames,
   type GamesFilterState,
 } from "../lib/games";
 import { formatSkippedNotice, useSync } from "../lib/sync";
@@ -52,10 +57,13 @@ export function GameListScreen({
   onScrollTopChange,
 }: GameListScreenProps) {
   const sync = useSync();
+  const analysis = useAnalysisContext();
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localStatus, setLocalStatus] = useState<string | null>(null);
+  const loadSeq = useRef(0);
 
   const [localFilters, setLocalFilters] = useState<GamesFilterState>(defaultGamesFilters);
   const [localVisibleCount, setLocalVisibleCount] = useState(PAGE_SIZE);
@@ -77,24 +85,31 @@ export function GameListScreen({
   const restoredScroll = useRef(false);
 
   const [confirmFullSync, setConfirmFullSync] = useState(false);
+  const [confirmBatch, setConfirmBatch] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [pgnText, setPgnText] = useState("");
   const [importing, setImporting] = useState(false);
 
   const loadGames = useCallback(async () => {
+    const reqId = ++loadSeq.current;
     try {
       const list = await listGames();
+      if (reqId !== loadSeq.current) return;
       setGames(list);
+      setLoadError(null);
     } catch (err) {
-      setLocalError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
+      if (reqId !== loadSeq.current) return;
+      setLoadError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
     } finally {
-      setLoading(false);
+      if (reqId === loadSeq.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadGames();
-  }, [loadGames, sync.gamesRevision]);
+  }, [loadGames, sync.gamesRevision, analysis.analysesRevision]);
 
   useEffect(() => {
     if (!loading && !restoredScroll.current && scrollRef.current) {
@@ -107,6 +122,12 @@ export function GameListScreen({
   const filtered = useMemo(() => filterGames(games, filters), [games, filters]);
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const counters = useMemo(() => countGames(games, filtered), [games, filtered]);
+  const batchGames = useMemo(() => pendingBatchGames(filtered), [filtered]);
+  const activeBatch = Boolean(
+    analysis.queue?.batch &&
+      analysis.queue.batch.done + analysis.queue.batch.failed.length < analysis.queue.batch.total &&
+      !analysis.queue.stopped,
+  );
 
   function formatImportStatus(newGames: number, totalGames: number, variants: number, unreadable: number) {
     const base = `${newGames} partida(s) importada(s) de ${totalGames}.`;
@@ -174,8 +195,7 @@ export function GameListScreen({
     }
   }
 
-  const error = localError ?? sync.error;
-  const status = localStatus ?? sync.status;
+  const localOrAnalysisError = localError ?? loadError ?? analysis.lastError;
 
   return (
     <section
@@ -193,7 +213,7 @@ export function GameListScreen({
         <div className="page__actions">
           <button
             type="button"
-            className="btn btn--primary"
+            className="btn"
             onClick={() => {
               setLocalError(null);
               setLocalStatus(null);
@@ -223,6 +243,20 @@ export function GameListScreen({
           >
             <Icon name="import" size={16} />
             Importar PGN
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={batchGames.length === 0 || activeBatch}
+            onClick={() => {
+              setLocalError(null);
+              analysis.clearError();
+              setConfirmBatch(true);
+            }}
+          >
+            <Icon name="zap" size={16} strokeWidth={2.2} />
+            Analisar pendentes em lote
+            <span className="btn__count">{batchGames.length}</span>
           </button>
         </div>
       </header>
@@ -269,14 +303,58 @@ export function GameListScreen({
         </div>
       )}
 
-      {error && (
-        <div role="alert" className="banner banner--error">
-          {error}
+      {confirmBatch && !activeBatch && (
+        <div role="region" aria-label="Confirmar análise em lote" className="banner banner--info banner--action">
+          <span>
+            {`Analisar ${batchGames.length} ${batchGames.length === 1 ? "partida" : "partidas"}? ${formatBatchEstimate(batchGames, analysis.queue?.ms_per_position ?? null)} Você pode cancelar quando quiser, e o que já foi analisado fica salvo.`}
+          </span>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => {
+                setConfirmBatch(false);
+                analysis.startBatch(batchGames.map((g) => g.id));
+              }}
+            >
+              Confirmar análise em lote
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setConfirmBatch(false)}
+            >
+              Cancelar
+            </button>
+          </div>
         </div>
       )}
-      {status && (
+
+      <BatchBar
+        queue={analysis.queue}
+        games={games}
+        onCancelCurrent={(id) => void cancelAnalysis(id)}
+        onCancelAll={() => void analysis.cancelAll()}
+      />
+
+      {localOrAnalysisError && (
+        <div role="alert" className="banner banner--error">
+          {localOrAnalysisError}
+        </div>
+      )}
+      {sync.error && sync.error !== localOrAnalysisError && (
+        <div role="alert" className="banner banner--error">
+          {sync.error}
+        </div>
+      )}
+      {localStatus && (
         <div role="status" className="banner banner--info">
-          {status}
+          {localStatus}
+        </div>
+      )}
+      {sync.status && sync.status !== localStatus && (
+        <div role="status" className="banner banner--info">
+          {sync.status}
         </div>
       )}
 
@@ -350,7 +428,6 @@ export function GameListScreen({
               games={visible}
               onReview={onSelectGame}
               onClearFilters={() => setFilters(defaultGamesFilters)}
-              onAnalysisFinished={() => void loadGames()}
             />
             {visible.length < filtered.length && (
               <div className="table-footer">
