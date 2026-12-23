@@ -20,6 +20,7 @@ const POSITIONS: usize = 3;
 
 enum Step {
     Ok,
+    Fail,
 }
 
 #[derive(Default)]
@@ -27,6 +28,7 @@ struct Engines {
     open: AtomicUsize,
     max_open: AtomicUsize,
     opened: AtomicUsize,
+    open_error: Mutex<Option<String>>,
 }
 
 struct FakeEngine {
@@ -46,6 +48,7 @@ impl Engine for FakeEngine {
                 pv: vec![],
                 depth: 1,
             }),
+            Step::Fail => Err(EngineError::Died),
         }
     }
 }
@@ -94,6 +97,9 @@ impl Rig {
         let factory = {
             let engines = engines.clone();
             Box::new(move |_: &_| {
+                if let Some(err) = engines.open_error.lock().unwrap().clone() {
+                    return Err(err);
+                }
                 let open = engines.open.fetch_add(1, Ordering::SeqCst) + 1;
                 engines.max_open.fetch_max(open, Ordering::SeqCst);
                 engines.opened.fetch_add(1, Ordering::SeqCst);
@@ -317,4 +323,202 @@ fn pedir_de_novo_enquanto_o_cancelamento_nao_termina_volta_para_a_fila() {
     assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
     assert_eq!(rig.next_ended(), (1, Outcome::Finished));
     assert_eq!(rig.queue.snapshot().batch.unwrap().done, 1);
+}
+
+#[test]
+fn a_individual_passa_a_frente_e_a_do_lote_volta_sem_perder_posicoes() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.play_ok(1);
+    rig.wait_position();
+
+    rig.queue.enqueue(&[3], true).unwrap();
+    assert_eq!(rig.queue.snapshot().queued, [3, 2]);
+    rig.play_ok(1);
+    let (swapped, ended) = rig.until(|s, _| s.running.as_ref().is_some_and(|r| r.game_id == 3));
+
+    // Dar a vez não é um desfecho: a partida só volta para a fila.
+    assert_eq!(ended, None);
+    assert_eq!(swapped.queued, [1, 2]);
+    assert_eq!(rig.saved_positions(1), 2);
+    assert_eq!(rig.engines.max_open.load(Ordering::SeqCst), 1);
+    assert_eq!(swapped.batch.unwrap().total, 2);
+
+    // A 1 só precisa da posição que falta.
+    rig.play_ok(POSITIONS + 1 + POSITIONS);
+    for id in [3, 1, 2] {
+        assert_eq!(rig.next_ended(), (id, Outcome::Finished));
+    }
+    let batch = rig.queue.snapshot().batch.unwrap();
+    assert_eq!((batch.done, batch.total), (2, 2));
+}
+
+#[test]
+fn individuais_andam_na_ordem_e_a_que_estava_no_lote_continua_contando_nele() {
+    let rig = Rig::new(4);
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+    rig.wait_position();
+
+    rig.queue.enqueue(&[4], true).unwrap();
+    rig.queue.enqueue(&[3], true).unwrap();
+    rig.queue.enqueue(&[4], true).unwrap();
+    assert_eq!(rig.queue.snapshot().queued, [4, 3, 2]);
+
+    rig.play_ok(1 + 2 * POSITIONS + (POSITIONS - 1) + POSITIONS);
+    for id in [4, 3, 1, 2] {
+        assert_eq!(rig.next_ended(), (id, Outcome::Finished));
+    }
+    let batch = rig.queue.snapshot().batch.unwrap();
+    assert_eq!((batch.done, batch.total), (3, 3));
+}
+
+#[test]
+fn pedir_a_atual_do_lote_como_individual_impede_que_outra_a_interrompa() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+
+    rig.queue.enqueue(&[1], true).unwrap();
+    rig.queue.enqueue(&[3], true).unwrap();
+    rig.play_ok(3 * POSITIONS);
+
+    for id in [1, 3, 2] {
+        assert_eq!(rig.next_ended(), (id, Outcome::Finished));
+    }
+}
+
+#[test]
+fn cancelar_durante_a_troca_nao_devolve_a_partida_ao_lote() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.queue.enqueue(&[3], true).unwrap();
+
+    rig.queue.cancel(1);
+    rig.play_ok(1 + 2 * POSITIONS);
+
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert_eq!(rig.saved_positions(1), 1);
+    assert_eq!(rig.next_ended(), (3, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    let batch = rig.queue.snapshot().batch.unwrap();
+    assert_eq!((batch.done, batch.total), (1, 1));
+}
+
+#[test]
+fn cancelar_a_individual_durante_a_troca_devolve_a_vez_ao_lote() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.queue.enqueue(&[3], true).unwrap();
+
+    rig.queue.cancel(3);
+    rig.play_ok(2 * POSITIONS);
+
+    assert_eq!(rig.next_ended(), (3, Outcome::Cancelled));
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+}
+
+#[test]
+fn cancelar_tudo_durante_a_troca_nao_deixa_nada_na_fila() {
+    let rig = Rig::new(3);
+    rig.queue.enqueue(&[1, 2], false).unwrap();
+    rig.wait_position();
+    rig.queue.enqueue(&[3], true).unwrap();
+
+    rig.queue.cancel_all();
+    rig.play_ok(1);
+
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert!(!rig.queue.is_running());
+    assert_eq!(rig.queue.snapshot().batch, None);
+    assert_eq!(rig.saved_positions(1), 1);
+}
+
+#[test]
+fn falha_isolada_registra_no_lote_e_continua_na_proxima() {
+    let rig = Rig::new(3);
+    rig.play_ok(1);
+    rig.play(Step::Fail);
+    rig.play_ok(2 * POSITIONS);
+
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+
+    let (id, outcome) = rig.next_ended();
+    assert_eq!(id, 1);
+    assert!(matches!(outcome, Outcome::Failed { .. }));
+    assert_eq!(rig.saved_positions(1), 1);
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (3, Outcome::Finished));
+
+    let snapshot = rig.queue.snapshot();
+    assert_eq!(snapshot.stopped, None);
+    let batch = snapshot.batch.unwrap();
+    assert_eq!((batch.done, batch.total, batch.failed.len()), (2, 3, 1));
+    assert_eq!(batch.failed[0].game_id, 1);
+}
+
+#[test]
+fn motor_ausente_para_o_lote_na_primeira_partida_com_um_erro() {
+    let rig = Rig::new(3);
+    *rig.engines.open_error.lock().unwrap() = Some("Stockfish não encontrado".to_string());
+
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+
+    let (snapshot, ended) = rig.until(|_, ended| ended.is_some());
+    assert_eq!(
+        ended,
+        Some(Ended {
+            game_id: 1,
+            outcome: Outcome::Failed {
+                message: "Stockfish não encontrado".to_string(),
+            },
+        })
+    );
+    assert_eq!(
+        snapshot.stopped.as_deref(),
+        Some("Stockfish não encontrado")
+    );
+    assert!(snapshot.queued.is_empty());
+    assert!(!rig.queue.is_running());
+    assert_eq!(rig.engines.opened.load(Ordering::SeqCst), 0);
+
+    // Novo pedido limpa `stopped`.
+    *rig.engines.open_error.lock().unwrap() = None;
+    rig.play_ok(POSITIONS);
+    rig.queue.enqueue(&[2], false).unwrap();
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    assert_eq!(rig.queue.snapshot().stopped, None);
+}
+
+#[test]
+fn tres_falhas_seguidas_param_o_lote_e_sucesso_zera_a_contagem() {
+    let rig = Rig::new(6);
+    // 1 falha, 2 sucesso (zera), 3 falha, 4 falha, 5 falha -> para antes da 6.
+    rig.play(Step::Fail);
+    rig.play_ok(POSITIONS);
+    rig.play(Step::Fail);
+    rig.play(Step::Fail);
+    rig.play(Step::Fail);
+
+    rig.queue.enqueue(&[1, 2, 3, 4, 5, 6], false).unwrap();
+
+    assert!(matches!(rig.next_ended(), (1, Outcome::Failed { .. })));
+    assert_eq!(rig.next_ended(), (2, Outcome::Finished));
+    assert!(matches!(rig.next_ended(), (3, Outcome::Failed { .. })));
+    assert!(matches!(rig.next_ended(), (4, Outcome::Failed { .. })));
+    let (snapshot, ended) = rig.until(|_, ended| ended.is_some());
+    assert!(matches!(
+        ended,
+        Some(Ended {
+            game_id: 5,
+            outcome: Outcome::Failed { .. }
+        })
+    ));
+    assert!(snapshot.stopped.is_some());
+    assert!(snapshot.queued.is_empty());
+    assert!(!rig.queue.is_running());
+    assert_eq!(rig.saved_positions(6), 0);
 }

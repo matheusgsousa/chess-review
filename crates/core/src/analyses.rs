@@ -152,6 +152,7 @@ pub struct QueueSnapshot {
     pub queued: Vec<i64>,
     /// O lote atual ou, até começar outro, o último que terminou.
     pub batch: Option<Batch>,
+    pub stopped: Option<String>,
 }
 
 /// Uma partida cancelada sai de `total`. O lote terminou quando `done` mais as
@@ -207,13 +208,15 @@ struct Item {
     game_id: i64,
     /// Conta no lote. Deixa de contar ao ser cancelada.
     in_batch: bool,
+    urgent: bool,
 }
 
 struct Current {
     item: Item,
     done: usize,
     total: usize,
-    cancel: Arc<AtomicBool>,
+    stop_flag: Arc<AtomicBool>,
+    cancelled: bool,
 }
 
 struct QueueState {
@@ -222,6 +225,8 @@ struct QueueState {
     current: Option<Current>,
     queued: VecDeque<Item>,
     batch: Option<Batch>,
+    stopped: Option<String>,
+    consecutive_failures: usize,
     /// Enviar com a trava presa mantém os eventos na ordem das mudanças; quem
     /// os entrega é outra thread, sem a trava.
     events: Sender<QueueEvent>,
@@ -230,7 +235,7 @@ struct QueueState {
 impl Current {
     /// Está na fila até ser cancelada, mesmo que a posição ainda não tenha terminado.
     fn holds(&self, game_id: i64) -> bool {
-        self.item.game_id == game_id && !self.cancel.load(Ordering::Relaxed)
+        self.item.game_id == game_id && !self.cancelled
     }
 }
 
@@ -245,6 +250,7 @@ impl QueueState {
             }),
             queued: self.queued.iter().map(|i| i.game_id).collect(),
             batch: self.batch.clone(),
+            stopped: self.stopped.clone(),
         }
     }
 
@@ -270,6 +276,15 @@ impl QueueState {
         }
     }
 
+    fn insert_after_urgent(&mut self, item: Item) {
+        let pos = self
+            .queued
+            .iter()
+            .rposition(|i| i.urgent)
+            .map_or(0, |p| p + 1);
+        self.queued.insert(pos, item);
+    }
+
     fn changed(&mut self, ended: Option<Ended>) {
         self.revision += 1;
         let _ = self.events.send(QueueEvent::Changed {
@@ -283,6 +298,7 @@ impl QueueState {
 enum Stop {
     /// Alguém ligou o `cancel` da partida.
     Interrupted,
+    EngineOpenFailed(String),
     Failed(String),
 }
 
@@ -330,6 +346,8 @@ impl AnalysisQueue {
                 current: None,
                 queued: VecDeque::new(),
                 batch: None,
+                stopped: None,
+                consecutive_failures: 0,
                 events,
             }),
             wake: Condvar::new(),
@@ -344,22 +362,56 @@ impl AnalysisQueue {
         }
     }
 
-    pub fn enqueue(&self, game_ids: &[i64], _urgent: bool) -> Result<(), AnalysisError> {
+    pub fn enqueue(&self, game_ids: &[i64], urgent: bool) -> Result<(), AnalysisError> {
         let mut state = self.queue.lock();
-        let mut known: HashSet<i64> = state.queued.iter().map(|i| i.game_id).collect();
-        for &game_id in game_ids {
-            let is_current = state.current.as_ref().is_some_and(|c| c.holds(game_id));
-            if !is_current && known.insert(game_id) {
-                if state.batch.as_ref().is_none_or(Batch::is_over) {
-                    state.batch = Some(Batch::default());
+        state.stopped = None;
+        if urgent {
+            for &game_id in game_ids {
+                if let Some(current) = &mut state.current {
+                    if current.holds(game_id) {
+                        current.item.urgent = true;
+                        continue;
+                    }
                 }
-                if let Some(batch) = &mut state.batch {
-                    batch.total += 1;
+                if let Some(pos) = state.queued.iter().position(|i| i.game_id == game_id) {
+                    if !state.queued[pos].urgent {
+                        let mut item = state.queued.remove(pos).unwrap();
+                        item.urgent = true;
+                        state.insert_after_urgent(item);
+                    }
+                } else {
+                    state.insert_after_urgent(Item {
+                        game_id,
+                        in_batch: false,
+                        urgent: true,
+                    });
                 }
-                state.queued.push_back(Item {
-                    game_id,
-                    in_batch: true,
-                });
+            }
+            if state.queued.iter().any(|i| i.urgent) {
+                if let Some(current) = &state.current {
+                    if !current.item.urgent && !current.cancelled {
+                        current.stop_flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        } else {
+            let mut known: HashSet<i64> = state.queued.iter().map(|i| i.game_id).collect();
+            for &game_id in game_ids {
+                let is_current = state.current.as_ref().is_some_and(|c| c.holds(game_id));
+                if !is_current && known.insert(game_id) {
+                    if state.batch.as_ref().is_none_or(Batch::is_over) || state.stopped.is_some() {
+                        state.batch = Some(Batch::default());
+                        state.consecutive_failures = 0;
+                    }
+                    if let Some(batch) = &mut state.batch {
+                        batch.total += 1;
+                    }
+                    state.queued.push_back(Item {
+                        game_id,
+                        in_batch: true,
+                        urgent: false,
+                    });
+                }
             }
         }
         state.changed(None);
@@ -373,7 +425,8 @@ impl AnalysisQueue {
         let mut state = self.queue.lock();
         let item = match &mut state.current {
             Some(current) if current.holds(game_id) => {
-                current.cancel.store(true, Ordering::Relaxed);
+                current.cancelled = true;
+                current.stop_flag.store(true, Ordering::Relaxed);
                 let in_batch = std::mem::take(&mut current.item.in_batch);
                 if in_batch {
                     state.leave_batch();
@@ -390,6 +443,13 @@ impl AnalysisQueue {
             if item.in_batch {
                 state.leave_batch();
             }
+            if item.urgent && !state.queued.iter().any(|i| i.urgent) {
+                if let Some(current) = &state.current {
+                    if !current.cancelled && !state.closed {
+                        current.stop_flag.store(false, Ordering::Relaxed);
+                    }
+                }
+            }
             state.changed(Some(Ended {
                 game_id,
                 outcome: Outcome::Cancelled,
@@ -401,8 +461,11 @@ impl AnalysisQueue {
         let mut state = self.queue.lock();
         state.queued.clear();
         state.batch = None;
+        state.stopped = None;
+        state.consecutive_failures = 0;
         if let Some(current) = &mut state.current {
-            current.cancel.store(true, Ordering::Relaxed);
+            current.cancelled = true;
+            current.stop_flag.store(true, Ordering::Relaxed);
             current.item.in_batch = false;
         }
         state.changed(None);
@@ -424,8 +487,9 @@ impl Drop for AnalysisQueue {
         {
             let mut state = self.queue.lock();
             state.closed = true;
-            if let Some(current) = &state.current {
-                current.cancel.store(true, Ordering::Relaxed);
+            if let Some(current) = &mut state.current {
+                current.cancelled = true;
+                current.stop_flag.store(true, Ordering::Relaxed);
             }
             self.queue.wake.notify_all();
         }
@@ -437,16 +501,68 @@ impl Drop for AnalysisQueue {
 
 impl Queue {
     fn work(&self, db_path: &Path, engine: &EngineFactory) {
-        while let Some((game_id, cancel)) = self.next() {
+        while let Some((game_id, stop_flag)) = self.next() {
             // O motor já fechou quando `analyse` volta: só então a vez passa.
-            let outcome = match self.analyse(game_id, cancel, db_path, engine) {
-                Ok(()) => Outcome::Finished,
-                Err(Stop::Interrupted) => Outcome::Cancelled,
-                Err(Stop::Failed(message)) => Outcome::Failed { message },
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.analyse(game_id, stop_flag, db_path, engine)
+            }));
+            let (outcome, stop_reason) = match result {
+                Ok(Ok(())) => (Outcome::Finished, None),
+                Ok(Err(Stop::Interrupted)) => {
+                    let mut state = self.lock();
+                    let cancelled = state.current.as_ref().is_some_and(|c| c.cancelled);
+                    if cancelled {
+                        if state.current.take().is_some_and(|c| c.item.in_batch) {
+                            state.count_in_batch(game_id, &Outcome::Cancelled);
+                        }
+                        state.changed(Some(Ended {
+                            game_id,
+                            outcome: Outcome::Cancelled,
+                        }));
+                        self.wake.notify_all();
+                    } else if let Some(current) = state.current.take() {
+                        if current.item.urgent {
+                            state.queued.push_front(current.item);
+                        } else {
+                            state.insert_after_urgent(current.item);
+                        }
+                        self.wake.notify_all();
+                    }
+                    continue;
+                }
+                Ok(Err(Stop::EngineOpenFailed(message))) => (
+                    Outcome::Failed {
+                        message: message.clone(),
+                    },
+                    Some(message),
+                ),
+                Ok(Err(Stop::Failed(message))) => (Outcome::Failed { message }, None),
+                Err(_) => (
+                    Outcome::Failed {
+                        message: "erro interno na análise".to_string(),
+                    },
+                    None,
+                ),
             };
             let mut state = self.lock();
-            if state.current.take().is_some_and(|c| c.item.in_batch) {
+            let in_batch = state.current.take().is_some_and(|c| c.item.in_batch);
+            if in_batch {
                 state.count_in_batch(game_id, &outcome);
+                match &outcome {
+                    Outcome::Finished => state.consecutive_failures = 0,
+                    Outcome::Failed { message } => {
+                        state.consecutive_failures += 1;
+                        if state.consecutive_failures >= 3 && stop_reason.is_none() {
+                            state.queued.retain(|i| !i.in_batch);
+                            state.stopped = Some(format!("3 falhas seguidas: {message}"));
+                        }
+                    }
+                    Outcome::Cancelled => {}
+                }
+            }
+            if let Some(reason) = stop_reason {
+                state.queued.retain(|i| !i.in_batch);
+                state.stopped = Some(reason);
             }
             state.changed(Some(Ended { game_id, outcome }));
             self.wake.notify_all();
@@ -464,15 +580,16 @@ impl Queue {
         }
         let item = state.queued.pop_front()?;
         let game_id = item.game_id;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::new(AtomicBool::new(false));
         state.current = Some(Current {
             item,
             done: 0,
             total: 0,
-            cancel: cancel.clone(),
+            stop_flag: stop_flag.clone(),
+            cancelled: false,
         });
         state.changed(None);
-        Some((game_id, cancel))
+        Some((game_id, stop_flag))
     }
 
     fn analyse(
@@ -486,7 +603,7 @@ impl Queue {
         let book = OpeningBook::empty();
         let service = AppService::new(&store, &book);
         let settings = service.get_settings()?;
-        let mut engine = engine(&settings).map_err(Stop::Failed)?;
+        let mut engine = engine(&settings).map_err(Stop::EngineOpenFailed)?;
         service.analyse_game(game_id, engine.as_mut(), cancel, |done, total| {
             self.progress(game_id, done, total)
         })?;
