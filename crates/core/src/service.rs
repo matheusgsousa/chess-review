@@ -277,9 +277,18 @@ impl<'a> AppService<'a> {
                 }
                 return Err(ServiceError::Cancelled);
             }
-            let analysis = analyse_position(engine, fen, limit)?;
-            evals.push(analysis);
-            on_progress(evals.len(), total);
+            match analyse_position(engine, fen, limit) {
+                Ok(analysis) => {
+                    evals.push(analysis);
+                    on_progress(evals.len(), total);
+                }
+                Err(err) => {
+                    if !evals.is_empty() {
+                        let _ = self.store.save_analysis(game_id, &evals);
+                    }
+                    return Err(err.into());
+                }
+            }
         }
 
         self.store.save_analysis(game_id, &evals)?;

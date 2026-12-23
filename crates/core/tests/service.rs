@@ -325,6 +325,8 @@ fn analyse_game_propagates_engine_error() {
     };
     let res = svc.analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {});
     assert!(matches!(res, Err(ServiceError::Engine(EngineError::Died))));
+    let partial = store.get_analysis(id).unwrap().unwrap();
+    assert_eq!(partial.len(), 1);
 }
 
 /// Motor que devolve as avaliações em ordem; depois delas, a posição não tem lance legal.
