@@ -3,7 +3,9 @@ use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{HttpSource, SyncRange, SyncReport};
 use chess_review_core::data_dir::prepare_db;
 use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
-use chess_review_core::service::{AppService, GameRow, ReviewPayload, Settings};
+use chess_review_core::service::{
+    AppService, DashboardRange, DashboardStats, GameRow, ReviewPayload, Settings,
+};
 use chess_review_core::store::{ImportReport, Store};
 use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
@@ -210,6 +212,24 @@ async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameRow>, String> 
     })
     .await
     .map_err(|e| format!("erro interno ao listar partidas: {e}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn get_dashboard_stats(
+    state: State<'_, AppState>,
+    range: DashboardRange,
+) -> Result<DashboardStats, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    let now = current_unix_secs();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.get_dashboard_stats(range, now)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao calcular dashboard: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -478,6 +498,7 @@ pub fn run() {
             import_pgn,
             import_pgn_file,
             list_games,
+            get_dashboard_stats,
             get_review,
             enqueue_analyses,
             cancel_analysis,

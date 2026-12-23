@@ -806,3 +806,188 @@ fn analyse_game_does_not_mask_engine_error_when_saving_partial_fails() {
         "expected EngineError, got: {err}"
     );
 }
+
+#[test]
+fn get_dashboard_stats_without_user_returns_has_user_false() {
+    use chess_review_core::service::DashboardRange;
+
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n[Date \"2026.12.20\"]\n\n1. e4 e5 *\n",
+    )
+    .unwrap();
+
+    let stats = svc
+        .get_dashboard_stats(DashboardRange::Days30, 1_797_768_000)
+        .unwrap();
+    assert!(!stats.has_user);
+    assert!(!stats.full_sync_complete);
+    assert_eq!(stats.total_games, 0);
+    assert_eq!(stats.winrate_white, None);
+    assert_eq!(stats.winrate_black, None);
+    assert_eq!(stats.avg_accuracy, None);
+    assert!(stats.accuracy_trend.is_empty());
+    assert!(stats.top_openings.is_empty());
+}
+
+#[test]
+fn get_dashboard_stats_filters_ranges_and_handles_undecided_and_colors() {
+    use chess_review_core::service::DashboardRange;
+
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.save_settings(&Settings {
+        chesscom_user: "JogadorA".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+    store.set_setting("full_sync_user", "jogadora").unwrap();
+
+    // now = 2026-12-20 12:00:00 UTC -> 1797768000? Let's compute exact unix for 2026-12-20T12:00:00Z:
+    // 2026-12-20 is 20807 days since 1970-01-01. 20807 * 86400 + 43200 = 1797768000.
+    // Wait: let's verify! 2026-12-20 - 29 days = 2026-11-21; - 30 days = 2026-11-20.
+    // 2026-12-20 - 89 days = 2026-09-22; - 90 days = 2026-09-21.
+    let now = 1_797_768_000;
+
+    let pgn = [
+        // 1. Dentro de 30d (limite exato 2026.11.21), Brancas vencem (1-0)
+        "[White \"JogadorA\"]\n[Black \"Oponente1\"]\n[Result \"1-0\"]\n[Date \"2026.11.21\"]\n\n1. e4 e5 1-0\n",
+        // 2. Fora de 30d, dentro de 90d (2026.11.20), Pretas empatam (1/2-1/2)
+        "[White \"Oponente1\"]\n[Black \"JogadorA\"]\n[Result \"1/2-1/2\"]\n[Date \"2026.11.20\"]\n\n1. d4 d5 1/2-1/2\n",
+        // 3. Limite exato de 90d (2026.09.22), Brancas perdem (0-1)
+        "[White \"JogadorA\"]\n[Black \"Oponente2\"]\n[Result \"0-1\"]\n[Date \"2026.09.22\"]\n\n1. c4 c5 0-1\n",
+        // 4. Fora de 90d (2026.09.21), Pretas vencem (0-1)
+        "[White \"Oponente2\"]\n[Black \"JogadorA\"]\n[Result \"0-1\"]\n[Date \"2026.09.21\"]\n\n1. Nf3 Nf6 0-1\n",
+        // 5. Data inválida (só entra em all), resultado indefinido (*)
+        "[White \"JogadorA\"]\n[Black \"Oponente3\"]\n[Result \"*\"]\n[Date \"????.??.??\"]\n\n1. e4 *\n",
+        // 6. Partida sem o usuário (excluída de tudo)
+        "[White \"Oponente1\"]\n[Black \"Oponente2\"]\n[Result \"1-0\"]\n[Date \"2026.12.19\"]\n\n1. e4 e5 1-0\n",
+    ]
+    .join("\n");
+    svc.import_pgn(&pgn).unwrap();
+
+    // 30d: apenas partida 1 (Brancas 1V 0E 0D, Pretas 0 jogos -> winrate_black = None)
+    let s30 = svc
+        .get_dashboard_stats(DashboardRange::Days30, now)
+        .unwrap();
+    assert!(s30.has_user);
+    assert!(s30.full_sync_complete);
+    assert_eq!(s30.total_games, 1);
+    assert_eq!(s30.wins, 1);
+    assert_eq!(s30.draws, 0);
+    assert_eq!(s30.losses, 0);
+    assert_eq!(s30.games_white, 1);
+    assert_eq!(s30.games_black, 0);
+    assert_eq!(s30.winrate_white, Some(100.0));
+    assert_eq!(s30.winrate_black, None);
+
+    // 90d: partidas 1, 2, 3
+    let s90 = svc
+        .get_dashboard_stats(DashboardRange::Days90, now)
+        .unwrap();
+    assert_eq!(s90.total_games, 3);
+    assert_eq!(s90.wins, 1);
+    assert_eq!(s90.draws, 1);
+    assert_eq!(s90.losses, 1);
+    assert_eq!(s90.games_white, 2);
+    assert_eq!(s90.games_black, 1);
+    assert_eq!(s90.winrate_white, Some(50.0));
+    assert_eq!(s90.winrate_black, Some(0.0));
+
+    // all: partidas 1, 2, 3, 4, 5 (exclui 6; * não entra em decided)
+    let sall = svc.get_dashboard_stats(DashboardRange::All, now).unwrap();
+    assert_eq!(sall.total_games, 5);
+    assert_eq!(sall.wins, 2);
+    assert_eq!(sall.draws, 1);
+    assert_eq!(sall.losses, 1);
+    assert_eq!(sall.games_white, 3);
+    assert_eq!(sall.games_black, 2);
+    assert_eq!(sall.winrate_white, Some(50.0));
+    assert_eq!(sall.winrate_black, Some(50.0));
+
+    // Mudança de usuário invalida full_sync_complete
+    svc.save_settings(&Settings {
+        chesscom_user: "JogadorB".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+    let sb = svc.get_dashboard_stats(DashboardRange::All, now).unwrap();
+    assert!(sb.has_user);
+    assert!(!sb.full_sync_complete);
+    assert_eq!(sb.total_games, 0);
+}
+
+#[test]
+fn get_dashboard_stats_aggregates_trend_move_distribution_and_top_openings() {
+    use chess_review_core::engine::{Analysis, Score};
+    use chess_review_core::service::DashboardRange;
+
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+    svc.save_settings(&Settings {
+        chesscom_user: "JogadorA".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+
+    // Importa 52 partidas em datas crescentes (2026.10.01..2026.11.21) para testar limite de 50 em accuracy_trend
+    // e ordenação cronológica (mais antiga -> mais recente).
+    let mut pgn_all = String::new();
+    for i in 1..=52 {
+        let day = if i <= 31 {
+            format!("2026.10.{i:02}")
+        } else {
+            format!("2026.11.{:02}", i - 31)
+        };
+        pgn_all.push_str(&format!(
+            "[White \"JogadorA\"]\n[Black \"Oponente1\"]\n[Result \"1-0\"]\n[Date \"{day}\"]\n[Link \"https://chess.com/g/{i}\"]\n\n1. e4 e5 1-0\n\n"
+        ));
+    }
+    svc.import_pgn(&pgn_all).unwrap();
+
+    let evals = vec![
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e2e4".into(),
+            pv: vec![],
+            depth: 10,
+        },
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e7e5".into(),
+            pv: vec![],
+            depth: 10,
+        },
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "g1f3".into(),
+            pv: vec![],
+            depth: 10,
+        },
+    ];
+    let games = svc.list_games().unwrap();
+    for g in &games {
+        store.save_analysis(g.id, &evals).unwrap();
+    }
+
+    let stats = svc
+        .get_dashboard_stats(DashboardRange::All, 1_797_768_000)
+        .unwrap();
+    assert_eq!(stats.analyzed_games, 52);
+    assert!(stats.avg_accuracy.is_some());
+    assert_eq!(stats.accuracy_trend.len(), 50);
+    // Deve conter das últimas 50 em ordem cronológica: a mais antiga do recorte é 2026.10.03, a mais recente é 2026.11.21.
+    assert_eq!(stats.accuracy_trend.first().unwrap().date, "2026.10.03");
+    assert_eq!(stats.accuracy_trend.last().unwrap().date, "2026.11.21");
+
+    // 1. e4 e5 está no livro de aberturas -> 52 lances de livro das brancas
+    assert_eq!(stats.move_distribution.book, 52);
+    assert_eq!(stats.top_openings.len(), 1);
+    assert_eq!(stats.top_openings[0].games, 52);
+    assert_eq!(stats.top_openings[0].winrate, Some(100.0));
+    assert!(stats.top_openings[0].avg_accuracy.is_some());
+}
