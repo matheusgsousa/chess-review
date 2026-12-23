@@ -47,6 +47,35 @@ impl Default for Settings {
     }
 }
 
+/// Avaliação de uma posição sem depender de quem joga nela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PositionEval {
+    /// Centipeões: positivo = brancas melhores.
+    Cp { cp: i32 },
+    /// `moves` 0 = mate no tabuleiro.
+    Mate { winner: Color, moves: u32 },
+}
+
+impl PositionEval {
+    /// `score` é do ponto de vista de `turn`, que joga na posição.
+    fn from_score(score: Score, turn: Color) -> Self {
+        let opponent = match turn {
+            Color::White => Color::Black,
+            Color::Black => Color::White,
+        };
+        match score {
+            Score::Cp(cp) => Self::Cp {
+                cp: if turn == Color::White { cp } else { -cp },
+            },
+            Score::Mate(n) => Self::Mate {
+                winner: if n > 0 { turn } else { opponent },
+                moves: n.unsigned_abs(),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PlyData {
     pub number: usize,
@@ -57,6 +86,8 @@ pub struct PlyData {
     pub fen_after: String,
     pub clock_ms: Option<u32>,
     pub review: Option<PlyReview>,
+    /// Avaliação depois do lance; `None` se a partida não foi analisada.
+    pub eval_after: Option<PositionEval>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -73,6 +104,8 @@ pub struct ReviewPayload {
     pub analysed: bool,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
+    /// Avaliação da posição inicial; `None` se a partida não foi analisada.
+    pub initial_eval: Option<PositionEval>,
     pub plies: Vec<PlyData>,
 }
 
@@ -272,6 +305,16 @@ impl<'a> AppService<'a> {
             None => (false, None, None, vec![None; game.moves.len()]),
         };
 
+        // `position_evals[i]` é a posição antes do lance `i`; a última é a final.
+        let position_evals: Vec<Option<PositionEval>> = match evals {
+            Some(evals) => collect_fens(game)
+                .iter()
+                .zip(evals)
+                .map(|(fen, eval)| Some(PositionEval::from_score(eval.score, turn_of(fen))))
+                .collect(),
+            None => vec![None; game.moves.len() + 1],
+        };
+
         let plies = game
             .moves
             .iter()
@@ -286,6 +329,7 @@ impl<'a> AppService<'a> {
                 fen_after: m.fen_after.clone(),
                 clock_ms: m.clock_ms,
                 review: rev,
+                eval_after: position_evals[i + 1],
             })
             .collect();
 
@@ -302,6 +346,7 @@ impl<'a> AppService<'a> {
             analysed,
             accuracy_white,
             accuracy_black,
+            initial_eval: position_evals[0],
             plies,
         })
     }
@@ -315,6 +360,14 @@ fn collect_fens(game: &Game) -> Vec<String> {
         fens.push(Fen::default().to_string());
     }
     fens
+}
+
+fn turn_of(fen: &str) -> Color {
+    if fen.split_whitespace().nth(1) == Some("b") {
+        Color::Black
+    } else {
+        Color::White
+    }
 }
 
 fn analyse_position(
