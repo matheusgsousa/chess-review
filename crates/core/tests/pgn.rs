@@ -1,4 +1,4 @@
-use chess_review_core::pgn::{parse_pgn, Color};
+use chess_review_core::pgn::{parse_pgn, read_games, Color, PgnError};
 
 const SAMPLE: &str = include_str!("fixtures/sample-game.pgn");
 
@@ -76,4 +76,59 @@ fn missing_clock_gives_none_and_multiple_games_are_split() {
 #[test]
 fn text_without_games_is_an_error() {
     assert!(parse_pgn("   \n").is_err());
+    assert!(read_games("   \n").is_empty());
+}
+
+#[test]
+fn custom_fen_sets_initial_fen_and_parses_moves_from_that_position() {
+    let fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2";
+    let pgn = format!(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"{fen}\"]\n\n2. Nf3 Nc6 *\n"
+    );
+    let g = &parse_pgn(&pgn).unwrap()[0];
+    assert_eq!(g.initial_fen, fen);
+    assert_eq!(g.moves.len(), 2);
+    assert_eq!(g.moves[0].san, "Nf3");
+    assert_eq!(g.moves[0].color, Color::White);
+    assert_eq!(g.moves[0].fen_before, fen);
+}
+
+#[test]
+fn black_to_move_in_fen_and_empty_movetext() {
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1";
+    let pgn = format!(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[FEN \"{fen}\"]\n\n*\n"
+    );
+    let g = &parse_pgn(&pgn).unwrap()[0];
+    assert_eq!(g.initial_fen, fen);
+    assert!(g.moves.is_empty());
+
+    let pgn_move = format!("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[FEN \"{fen}\"]\n\n1... Kd7 *\n");
+    let g2 = &parse_pgn(&pgn_move).unwrap()[0];
+    assert_eq!(g2.moves[0].color, Color::Black);
+    assert_eq!(g2.moves[0].san, "Kd7");
+}
+
+#[test]
+fn invalid_fen_and_variants_are_reported_and_read_games_isolates_failures() {
+    let good = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n";
+    let bad_fen = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[FEN \"not a fen\"]\n\n1. e4 *\n";
+    let variant_tag = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Variant \"Chess960\"]\n[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\"]\n\n1. e4 *\n";
+    let xf_castling = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/1NBQKBN1 w KQkq - 0 1\"]\n\n1. e4 *\n";
+    let allowed_variant = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Variant \"From Position\"]\n[FEN \"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2\"]\n\n2. Nf3 *\n";
+
+    let combined = format!("{good}\n{bad_fen}\n{variant_tag}\n{xf_castling}\n{allowed_variant}");
+    let raw = read_games(&combined);
+    assert_eq!(raw.len(), 5);
+    assert!(raw[0].game.is_ok());
+    assert!(matches!(raw[1].game, Err(PgnError::InvalidFen { game: 2 })));
+    assert!(matches!(
+        raw[2].game,
+        Err(PgnError::UnsupportedVariant { game: 3, .. })
+    ));
+    assert!(matches!(
+        raw[3].game,
+        Err(PgnError::UnsupportedVariant { game: 4, .. })
+    ));
+    assert!(raw[4].game.is_ok());
 }

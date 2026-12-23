@@ -97,3 +97,24 @@ fn settings_roundtrip_and_persistence_across_reopen() {
     );
     assert_eq!(store.list_games().unwrap().len(), 1);
 }
+
+#[test]
+fn import_pgn_skips_variants_and_unreadable_and_counts_them() {
+    let store = Store::open_in_memory().unwrap();
+    let good1 = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n";
+    let variant = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Variant \"Chess960\"]\n\n1. e4 *\n";
+    let bad = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n\n1. e4 e5 2. Ke4 *\n";
+    let good2 = "[White \"JogadorB\"]\n[Black \"JogadorA\"]\n[Result \"0-1\"]\n\n1. d4 d5 0-1\n";
+
+    let report = import_pgn(&store, &format!("{good1}\n{variant}\n{bad}\n{good2}")).unwrap();
+    assert_eq!(report.new_games, 2);
+    assert_eq!(report.total_games, 2);
+    assert_eq!(report.skipped_variants, 1);
+    assert_eq!(report.skipped_unreadable, 1);
+    assert_eq!(store.list_games().unwrap().len(), 2);
+
+    // Só variantes/ilegíveis -> erro sem gravar nada
+    let empty_store = Store::open_in_memory().unwrap();
+    assert!(import_pgn(&empty_store, variant).is_err());
+    assert!(empty_store.list_games().unwrap().is_empty());
+}

@@ -22,7 +22,7 @@
 
 ### Core
 
-1. [ ] **PGN:** `read_games`, `[FEN]`, `initial_fen`, variantes e FEN inválida. `import_pgn` pula a ilegível e conta; `split_raw_games` sai. `collect_fens` parte de `initial_fen`. Testes: `tests/pgn.rs`, `tests/store.rs`.
+1. [x] **PGN:** `read_games`, `[FEN]`, `initial_fen`, variantes e FEN inválida. `import_pgn` pula a ilegível e conta; `split_raw_games` sai. `collect_fens` parte de `initial_fen`. Testes: `tests/pgn.rs`, `tests/store.rs`.
 2. [ ] **Falha do motor salva:** `analyse_game` grava em qualquer saída. Teste: `tests/service.rs`.
 3. [ ] **Migration 2, `docs/banco-de-dados.md` e `tests/banco_de_dados.rs`**, no mesmo commit. Ver o teste do documento falhar uma vez. Casos: banco vazio, banco da `0.3.0` com dados, análise com `[FEN]` apagada, gatilhos. Testes: `tests/store.rs`, `tests/banco_de_dados.rs`.
 4. [ ] **Lista:** `GameRow` novo, cálculo dos resumos, resultado do usuário e `AnalysisStatus`. `list_games` fora da thread principal. A tela atual passa a ler `analysis`, sem mudar o visual. Testes: `tests/service.rs`, `GameListScreen.test.tsx`.

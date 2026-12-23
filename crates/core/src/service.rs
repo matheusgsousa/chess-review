@@ -385,7 +385,7 @@ fn collect_fens(game: &Game) -> Vec<String> {
     if let Some(last) = game.moves.last() {
         fens.push(last.fen_after.clone());
     } else {
-        fens.push(Fen::default().to_string());
+        fens.push(game.initial_fen.clone());
     }
     fens
 }

@@ -1,7 +1,7 @@
 //! Persistência local em SQLite: partidas (PGN), análises em cache e configurações.
 
 use crate::engine::Analysis;
-use crate::pgn::{parse_pgn, PgnError};
+use crate::pgn::{read_games, PgnError};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
@@ -34,6 +34,8 @@ pub struct GameRow {
 pub struct ImportReport {
     pub new_games: usize,
     pub total_games: usize,
+    pub skipped_variants: usize,
+    pub skipped_unreadable: usize,
 }
 
 pub struct Store {
@@ -189,52 +191,45 @@ impl Store {
     }
 }
 
-/// Importa um texto PGN (uma ou várias partidas). Tudo ou nada: PGN inválido não grava nada.
+/// Importa um texto PGN (uma ou várias partidas), pulando variantes e PGNs ilegíveis.
+/// Se nenhuma partida for legível, retorna erro sem gravar nada.
 pub fn import_pgn(store: &Store, text: &str) -> Result<ImportReport, StoreError> {
-    let games = parse_pgn(text)?;
-    let mut report = ImportReport {
-        new_games: 0,
-        total_games: games.len(),
-    };
-    let chunks = split_raw_games(text);
-    for (i, game) in games.iter().enumerate() {
-        let raw = chunks.get(i).map(String::as_str).unwrap_or(text);
-        let key = game
-            .headers
-            .link
-            .clone()
-            .unwrap_or_else(|| format!("pgn:{:016x}", fnv1a(raw.trim())));
-        if store.insert_game_if_new(&key, &game.headers, raw.trim())? {
-            report.new_games += 1;
+    let raw_games = read_games(text);
+    if raw_games.is_empty() {
+        return Err(StoreError::Pgn(PgnError::Empty));
+    }
+    let mut report = ImportReport::default();
+    let mut first_error: Option<PgnError> = None;
+    for raw in raw_games {
+        match raw.game {
+            Ok(game) => {
+                report.total_games += 1;
+                let trimmed = raw.text.trim();
+                let key = game
+                    .headers
+                    .link
+                    .clone()
+                    .unwrap_or_else(|| format!("pgn:{:016x}", fnv1a(trimmed)));
+                if store.insert_game_if_new(&key, &game.headers, trimmed)? {
+                    report.new_games += 1;
+                }
+            }
+            Err(err) => {
+                if matches!(err, PgnError::UnsupportedVariant { .. }) {
+                    report.skipped_variants += 1;
+                } else {
+                    report.skipped_unreadable += 1;
+                }
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
         }
+    }
+    if report.total_games == 0 {
+        return Err(StoreError::Pgn(first_error.unwrap_or(PgnError::Empty)));
     }
     Ok(report)
-}
-
-/// Separa o texto em blocos por partida (mesma regra de `parse_pgn`: cabeçalho após movimentos inicia outra).
-fn split_raw_games(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut in_headers = false;
-    for line in text.lines() {
-        let t = line.trim();
-        let is_tag = t.starts_with('[') && t.ends_with(']');
-        if is_tag && !in_headers {
-            out.push(String::new());
-        }
-        if !is_tag && !t.is_empty() {
-            in_headers = false;
-        } else if is_tag {
-            in_headers = true;
-        }
-        if out.is_empty() && !t.is_empty() {
-            out.push(String::new());
-        }
-        if let Some(cur) = out.last_mut() {
-            cur.push_str(line);
-            cur.push('\n');
-        }
-    }
-    out
 }
 
 fn fnv1a(s: &str) -> u64 {
