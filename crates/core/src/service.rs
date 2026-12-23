@@ -4,7 +4,7 @@ use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{
     sync_with_source, ChessComSource, SyncError, SyncProgress, SyncRange, SyncReport,
 };
-use crate::classify::{classify, ClassifyError, PlyReview};
+use crate::classify::{classify, ClassifyError, MoveClass, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
 use crate::store::{
@@ -53,7 +53,7 @@ impl Default for Settings {
     }
 }
 
-pub const SUMMARY_VERSION: u32 = 2;
+pub const SUMMARY_VERSION: u32 = 3;
 const SUMMARY_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -289,12 +289,16 @@ impl<'a> AppService<'a> {
         Ok(store_import_pgn(self.store, text)?)
     }
 
-    pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
-        let summaries = self.store.populate_and_list_game_summaries(
+    fn ensure_summaries(&self) -> Result<Vec<GameSummaryRow>, ServiceError> {
+        Ok(self.store.populate_and_list_game_summaries(
             SUMMARY_VERSION,
             SUMMARY_BATCH_SIZE,
             |pgn, evals_json| compute_summary(pgn, evals_json, self.book),
-        )?;
+        )?)
+    }
+
+    pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
+        let summaries = self.ensure_summaries()?;
 
         let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
         Ok(summaries
@@ -468,26 +472,37 @@ impl<'a> AppService<'a> {
     }
 }
 
+fn empty_summary(analysed_positions: u32) -> SummaryOutput {
+    SummaryOutput {
+        ply_count: None,
+        eco: None,
+        opening: None,
+        analysed_positions,
+        accuracy_white: None,
+        accuracy_black: None,
+        white_book: None,
+        white_best: None,
+        white_excellent: None,
+        white_good: None,
+        white_inaccuracy: None,
+        white_mistake: None,
+        white_blunder: None,
+        black_book: None,
+        black_best: None,
+        black_excellent: None,
+        black_good: None,
+        black_inaccuracy: None,
+        black_mistake: None,
+        black_blunder: None,
+    }
+}
+
 fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> SummaryOutput {
     let Ok(mut games) = parse_pgn(pgn) else {
-        return SummaryOutput {
-            ply_count: None,
-            eco: None,
-            opening: None,
-            analysed_positions: 0,
-            accuracy_white: None,
-            accuracy_black: None,
-        };
+        return empty_summary(0);
     };
     let Some(game) = games.drain(..).next() else {
-        return SummaryOutput {
-            ply_count: None,
-            eco: None,
-            opening: None,
-            analysed_positions: 0,
-            accuracy_white: None,
-            accuracy_black: None,
-        };
+        return empty_summary(0);
     };
     let ply_count = Some(game.moves.len() as u32);
     let opening = book.opening_of(&game);
@@ -498,21 +513,49 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
     let evals: Option<Vec<Analysis>> = evals_json.and_then(|j| serde_json::from_str(j).ok());
     let analysed_positions = evals.as_ref().map(|e| e.len() as u32).unwrap_or(0);
     let expected = game.moves.len() + 1;
-    let (accuracy_white, accuracy_black) = match evals.as_deref() {
-        Some(e) if e.len() == expected => match classify(&game, e, book) {
-            Ok(review) => (Some(review.accuracy_white), Some(review.accuracy_black)),
-            Err(_) => (None, None),
-        },
-        _ => (None, None),
-    };
-    SummaryOutput {
-        ply_count,
-        eco,
-        opening: opening_name,
-        analysed_positions,
-        accuracy_white,
-        accuracy_black,
+    let mut out = empty_summary(analysed_positions);
+    out.ply_count = ply_count;
+    out.eco = eco;
+    out.opening = opening_name;
+
+    if let Some(e) = evals.as_deref().filter(|e| e.len() == expected) {
+        if let Ok(review) = classify(&game, e, book) {
+            out.accuracy_white = Some(review.accuracy_white);
+            out.accuracy_black = Some(review.accuracy_black);
+            let mut wb = [0u32; 7];
+            let mut bb = [0u32; 7];
+            for (mv, ply) in game.moves.iter().zip(&review.plies) {
+                let idx = match ply.class {
+                    MoveClass::Book => 0,
+                    MoveClass::Best => 1,
+                    MoveClass::Excellent => 2,
+                    MoveClass::Good => 3,
+                    MoveClass::Inaccuracy => 4,
+                    MoveClass::Mistake => 5,
+                    MoveClass::Blunder => 6,
+                };
+                match mv.color {
+                    Color::White => wb[idx] += 1,
+                    Color::Black => bb[idx] += 1,
+                }
+            }
+            out.white_book = Some(wb[0]);
+            out.white_best = Some(wb[1]);
+            out.white_excellent = Some(wb[2]);
+            out.white_good = Some(wb[3]);
+            out.white_inaccuracy = Some(wb[4]);
+            out.white_mistake = Some(wb[5]);
+            out.white_blunder = Some(wb[6]);
+            out.black_book = Some(bb[0]);
+            out.black_best = Some(bb[1]);
+            out.black_excellent = Some(bb[2]);
+            out.black_good = Some(bb[3]);
+            out.black_inaccuracy = Some(bb[4]);
+            out.black_mistake = Some(bb[5]);
+            out.black_blunder = Some(bb[6]);
+        }
     }
+    out
 }
 
 fn game_row_from_summary(row: GameSummaryRow, user_lower: &str) -> GameRow {
