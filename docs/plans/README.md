@@ -13,7 +13,7 @@ Rascunhos, scripts de investigação e o `handoff.md` não entram aqui. Eles fic
 | [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Concluído, com itens não verificados em uso real |
 | [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Concluído, com itens não verificados no app real |
 | [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Concluído |
-| [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Aguardando aprovação |
+| [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Em implementação |
 
 ## Template de plano
 

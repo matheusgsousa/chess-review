@@ -1,7 +1,7 @@
 # Spec: P10 — Dashboard
 
 - **Data:** 2026-12-23
-- **Status:** Draft
+- **Status:** Em implementação
 - **Visão geral:** [2026-12-23-redesign-visao-geral.md](2026-12-23-redesign-visao-geral.md)
 - **Plano:** [../plans/2026-12-23-p10-redesign-dashboard.md](../plans/2026-12-23-p10-redesign-dashboard.md)
 
@@ -17,9 +17,9 @@
 
 ### 2.1 Navegação e período
 
-- A barra lateral ganha o item **Dashboard** (ícone `dashboard`, acima de `Partidas`), e o app passa a abrir nele.
+- A barra lateral ganha o item **Dashboard** (ícone `dashboard`, acima de `Partidas`). O app continua abrindo em **Partidas** (`games`).
 - Seletor de período no cabeçalho com três opções: **30 dias** (`30d`), **90 dias** (`90d`) e **Tudo** (`all`).
-- O app **sempre abre em `30 dias`**. Ao trocar de tela e voltar durante a mesma sessão, o período escolhido pelo usuário é preservado.
+- Ao abrir o **Dashboard**, ele **sempre inicia em `30 dias`**. Ao trocar de tela e voltar durante a mesma sessão, o período escolhido pelo usuário é preservado.
 
 ### 2.2 Estado sem usuário e partidas elegíveis
 
@@ -55,9 +55,9 @@ Quatro cartões no topo:
   - Mostra as **últimas 50 partidas analisadas** do período em **ordem cronológica (mais antiga → mais recente)**, para manter o SVG rápido e legível mesmo com 5.000 partidas.
   - Com menos de 2 partidas analisadas, exibe `"Analise ao menos duas partidas para ver a evolução."`.
   - Passar o mouse ou focar com o teclado (`Tab`, `Enter`/`Space` para abrir a Revisão da partida) atualiza a leitura no cabeçalho (`data · precisão`) e destaca o ponto selecionado.
-- **Distribuição de lances (`ErrorDistribution`):**
+- **Distribuição de lances (`MoveDistribution`):**
   - Agrega as jogadas do usuário em **todas** as partidas com análise completa do período.
-  - Exibe as classes **Imprecisões**, **Erros** e **Capivaras** com contagem absoluta e média por partida analisada (ou `"—"` quando `0` analisadas).
+  - Exibe **todas as 7 classes atuais** (`Melhor`, `Excelente`, `Bom`, `Livro`, `Imprecisões`, `Erros` e `Capivaras`) com contagem absoluta e média por partida analisada (ou estado vazio `"Nenhuma partida analisada no período."` quando `0` analisadas).
   - **Brilhante fica fora por ora:** não aparece na UI (sem código morto), mas o tipo `MoveCounts` no contrato já é extensível.
 - **Principais aberturas (`OpeningsTable`):**
   - Agrega todas as partidas do período com abertura reconhecida (`eco` e `opening` presentes), agrupadas por `(opening, eco)`, ordenadas por número de partidas (decrescente) e limitadas ao **top 10**.
@@ -81,13 +81,13 @@ Quatro cartões no topo:
 ## 4. Critérios de aceite
 
 1. Com `chesscom_user` vazio, o Dashboard exibe o convite com botão funcional para **Configurações**, sem KPIs zerados.
-2. Com `chesscom_user` preenchido, o Dashboard abre em **30 dias**, troca entre `30 dias`, `90 dias` e `Tudo` e preserva o período ao navegar para outra tela e voltar.
+2. Com `chesscom_user` preenchido, o app abre em **Partidas**; ao navegar para o **Dashboard**, ele inicia em **30 dias**, troca entre `30 dias`, `90 dias` e `Tudo` e preserva o período ao navegar para outra tela e voltar.
 3. Partidas sem o usuário não entram em nenhum número do Dashboard.
 4. Partidas sem data válida `AAAA.MM.DD` aparecem apenas em `Tudo`.
 5. Quando há `0` partidas decididas (no geral, numa cor ou numa abertura), o winrate exibe `"—"`, nunca `"0,0%"`.
 6. Em `Tudo`, quando `full_sync_user` não corresponde ao usuário atual, o aviso de histórico incompleto aparece com atalho funcional para **Partidas**; após concluir `sync_games` com `SyncRange::Full`, o aviso some.
 7. `AccuracyTrend` exibe até 50 pontos em ordem cronológica, responde a mouse e teclado (`Tab` + `Enter`/`Space`) e abre a Revisão da partida selecionada.
-8. `ErrorDistribution` exibe Imprecisões, Erros e Capivaras sobre todas as partidas analisadas do período, sem Brilhante.
+8. `MoveDistribution` exibe todas as 7 classes atuais (`Melhor`, `Excelente`, `Bom`, `Livro`, `Imprecisões`, `Erros`, `Capivaras`) sobre todas as partidas analisadas do período, sem Brilhante.
 9. `OpeningsTable` exibe no máximo 10 aberturas reconhecidas, ordenadas por quantidade de jogos.
 10. Migration 3 adiciona as 14 colunas em `game_summaries`, `SUMMARY_VERSION` sobe para `3`, um banco da `0.4.0` migra preservando dados e a `0.4.0` ainda consegue abrir o banco migrado sem quebrar os gatilhos.
 11. `docs/banco-de-dados.md` e `crates/core/tests/banco_de_dados.rs` passam e refletem o esquema da Migration 3.
@@ -182,8 +182,8 @@ impl AppService<'_> {
 
 - `api/tauri.ts`: tipos `DashboardRange`, `AccuracyPoint`, `MoveCounts`, `OpeningStat`, `DashboardStats` e função `getDashboardStats(range)`.
 - `components/layout/Sidebar.tsx` e `components/ui/Icon.tsx`: novo item `"dashboard"` (`"Dashboard"`, ícone `"dashboard"`).
-- `App.tsx`: inicia em `"dashboard"` e mantém `dashboardRange` (`"30d"` inicial) na sessão.
-- `screens/DashboardScreen.tsx` + `components/dashboard/` (`KpiCard.tsx`, `AccuracyTrend.tsx`, `ErrorDistribution.tsx`, `OpeningsTable.tsx`).
+- `App.tsx`: inicia em `"games"` (`Partidas`) e mantém `dashboardRange` (`"30d"` inicial) na sessão.
+- `screens/DashboardScreen.tsx` + `components/dashboard/` (`KpiCard.tsx`, `AccuracyTrend.tsx`, `MoveDistribution.tsx`, `OpeningsTable.tsx`).
 - `styles/tokens.css` (`--text-3xl: 32px`) e `styles/app.css` (estilos de `.kpi-grid`, `.dashboard__charts`, `.chart`, `.dist`, `.winrate` e responsividade).
 
 ## Modelo de dados
@@ -233,7 +233,7 @@ ALTER TABLE game_summaries ADD COLUMN black_blunder INTEGER;
   - Troca de período (`30d` → `90d` → `all`) e preservação ao navegar entre telas;
   - Renderização de KPIs (incluindo `"—"` com 0 decididas), aviso de histórico incompleto em `Tudo` com atalho para Partidas;
   - `AccuracyTrend` acessível por teclado (`Tab`, `Enter`/`Space`) e mouse abrindo a Revisão;
-  - `ErrorDistribution` sem Brilhante; `OpeningsTable` com até 10 linhas e atalho `"Ver partidas"`.
+  - `MoveDistribution` com as 7 classes atuais e sem Brilhante; `OpeningsTable` com até 10 linhas e atalho `"Ver partidas"`.
 - **QA no app real e conferência visual:**
   - Compilação `src-tauri` no CI (Windows e Linux);
   - Conferência visual nos viewports `900x640`, `1200x800`, `1366x768` (125% e 150%) e `1920x1080`;
