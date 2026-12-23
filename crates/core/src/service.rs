@@ -2,7 +2,7 @@
 
 use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{
-    sync_with_source, ChessComSource, SyncError, SyncOutcome, SyncProgress, SyncRange, SyncReport,
+    sync_with_source, ChessComSource, SyncError, SyncProgress, SyncRange, SyncReport,
 };
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
@@ -274,7 +274,7 @@ impl<'a> AppService<'a> {
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        match sync_with_source(
+        Ok(sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
@@ -282,10 +282,7 @@ impl<'a> AppService<'a> {
             now,
             cancel,
             on_progress,
-        )? {
-            SyncOutcome::Completed(report) => Ok(report),
-            SyncOutcome::CancelledBeforeFirstMonth => Err(ServiceError::Cancelled),
-        }
+        )?)
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {

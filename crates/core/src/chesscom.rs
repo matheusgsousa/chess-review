@@ -253,11 +253,6 @@ pub fn months_in_last_90_days(now: i64) -> Vec<Month> {
     out
 }
 
-pub(crate) enum SyncOutcome {
-    Completed(SyncReport),
-    CancelledBeforeFirstMonth,
-}
-
 pub(crate) fn sync_with_source(
     source: &dyn ChessComSource,
     store: &Store,
@@ -265,17 +260,54 @@ pub(crate) fn sync_with_source(
     range: SyncRange,
     now: i64,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(SyncProgress),
+) -> Result<SyncReport, SyncError> {
+    sync_with_sleep_hook(source, store, user, range, now, cancel, on_progress, |d| {
+        sleep_cancellable(d, cancel)
+    })
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn sync_with_sleep_hook(
+    source: &dyn ChessComSource,
+    store: &Store,
+    user: &str,
+    range: SyncRange,
+    now: i64,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(SyncProgress),
-) -> Result<SyncOutcome, SyncError> {
+    mut on_sleep: impl FnMut(Duration) -> bool,
+) -> Result<SyncReport, SyncError> {
+    let empty_cancelled = || SyncReport {
+        new_games: 0,
+        total_games: 0,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 0,
+        months_total: 0,
+        interrupted: Some(Interruption::Cancelled),
+    };
+
     if cancel.load(Ordering::Relaxed) {
-        return Ok(SyncOutcome::CancelledBeforeFirstMonth);
+        return Ok(empty_cancelled());
     }
 
     let current_month = Month::from_unix(now);
+    let available: BTreeSet<Month> =
+        match retry_with_backoff(cancel, &mut on_sleep, || source.months(user)) {
+            RetryOutcome::Ok(list) => list.into_iter().collect(),
+            RetryOutcome::Cancelled => return Ok(empty_cancelled()),
+            RetryOutcome::Err(err) => return Err(err),
+        };
+
     let candidate_months: Vec<Month> = match range {
-        SyncRange::Recent => months_in_last_90_days(now),
+        SyncRange::Recent => months_in_last_90_days(now)
+            .into_iter()
+            .filter(|m| *m == current_month || available.contains(m))
+            .collect(),
         SyncRange::Full => {
-            let mut set: BTreeSet<Month> = source.months(user)?.into_iter().collect();
+            let mut set = available;
             set.insert(current_month);
             set.into_iter().rev().collect()
         }
@@ -299,24 +331,34 @@ pub(crate) fn sync_with_source(
 
     for month in target_months {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(interrupted_or_cancelled(report, Interruption::Cancelled));
+            report.interrupted = Some(Interruption::Cancelled);
+            return Ok(report);
         }
 
-        let remote_games = match fetch_month_with_retry(source, user, month, cancel) {
-            FetchMonth::Ok(games) => games,
-            FetchMonth::Cancelled => {
-                return Ok(interrupted_or_cancelled(report, Interruption::Cancelled));
-            }
-            FetchMonth::Err(err) => {
-                if report.months_done == 0 {
-                    return Err(err);
+        on_progress(SyncProgress {
+            month,
+            done: report.months_done,
+            total: report.months_total,
+            new_games: report.new_games,
+        });
+
+        let remote_games =
+            match retry_with_backoff(cancel, &mut on_sleep, || source.games(user, month)) {
+                RetryOutcome::Ok(games) => games,
+                RetryOutcome::Cancelled => {
+                    report.interrupted = Some(Interruption::Cancelled);
+                    return Ok(report);
                 }
-                report.interrupted = Some(Interruption::Failed {
-                    message: err.to_string(),
-                });
-                return Ok(SyncOutcome::Completed(report));
-            }
-        };
+                RetryOutcome::Err(err) => {
+                    if report.months_done == 0 {
+                        return Err(err);
+                    }
+                    report.interrupted = Some(Interruption::Failed {
+                        message: err.to_string(),
+                    });
+                    return Ok(report);
+                }
+            };
 
         let mut prepared: Vec<(String, Headers, String)> = Vec::new();
         for remote in remote_games {
@@ -359,7 +401,18 @@ pub(crate) fn sync_with_source(
 
         let closed_at = month.is_closed(now).then_some(now);
         let new_in_month =
-            store.save_month_games(user, &month.to_string(), closed_at, &prepared)?;
+            match store.save_month_games(user, &month.to_string(), closed_at, &prepared) {
+                Ok(n) => n,
+                Err(err) => {
+                    if report.months_done == 0 {
+                        return Err(err.into());
+                    }
+                    report.interrupted = Some(Interruption::Failed {
+                        message: err.to_string(),
+                    });
+                    return Ok(report);
+                }
+            };
         report.new_games += new_in_month;
         report.months_done += 1;
 
@@ -371,37 +424,27 @@ pub(crate) fn sync_with_source(
         });
     }
 
-    Ok(SyncOutcome::Completed(report))
+    Ok(report)
 }
 
-fn interrupted_or_cancelled(mut report: SyncReport, interruption: Interruption) -> SyncOutcome {
-    if report.months_done == 0 {
-        SyncOutcome::CancelledBeforeFirstMonth
-    } else {
-        report.interrupted = Some(interruption);
-        SyncOutcome::Completed(report)
-    }
-}
-
-enum FetchMonth {
-    Ok(Vec<RemoteGame>),
+enum RetryOutcome<T> {
+    Ok(T),
     Cancelled,
     Err(SyncError),
 }
 
-fn fetch_month_with_retry(
-    source: &dyn ChessComSource,
-    user: &str,
-    month: Month,
+fn retry_with_backoff<T>(
     cancel: &AtomicBool,
-) -> FetchMonth {
+    on_sleep: &mut impl FnMut(Duration) -> bool,
+    mut op: impl FnMut() -> Result<T, SyncError>,
+) -> RetryOutcome<T> {
     let mut attempt = 0usize;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return FetchMonth::Cancelled;
+            return RetryOutcome::Cancelled;
         }
-        match source.games(user, month) {
-            Ok(games) => return FetchMonth::Ok(games),
+        match op() {
+            Ok(value) => return RetryOutcome::Ok(value),
             Err(SyncError::RateLimited { retry_after })
                 if attempt < RATE_LIMIT_BACKOFF_SECS.len() =>
             {
@@ -409,11 +452,11 @@ fn fetch_month_with_retry(
                     .map(|d| d.min(Duration::from_secs(MAX_RETRY_AFTER_SECS)))
                     .unwrap_or_else(|| Duration::from_secs(RATE_LIMIT_BACKOFF_SECS[attempt]));
                 attempt += 1;
-                if !sleep_cancellable(wait, cancel) {
-                    return FetchMonth::Cancelled;
+                if !on_sleep(wait) {
+                    return RetryOutcome::Cancelled;
                 }
             }
-            Err(err) => return FetchMonth::Err(err),
+            Err(err) => return RetryOutcome::Err(err),
         }
     }
 }
@@ -451,9 +494,13 @@ impl HttpSource {
     }
 
     pub fn with_base_url(contact: &str, base_url: &str) -> Self {
+        Self::with_base_url_and_timeout(contact, base_url, HTTP_TIMEOUT)
+    }
+
+    pub fn with_base_url_and_timeout(contact: &str, base_url: &str, timeout: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(HTTP_TIMEOUT))
+            .timeout_global(Some(timeout))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

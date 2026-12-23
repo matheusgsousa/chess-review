@@ -50,6 +50,14 @@ export function formatSkippedNotice(variants: number, unreadable: number): strin
 function formatSyncOutcome(report: SyncReport, isAuto: boolean): { status: string | null; error: string | null } {
   const skipped = formatSkippedNotice(report.skipped_variants, report.skipped_unreadable);
   if (report.interrupted) {
+    if (
+      report.interrupted.kind === "cancelled" &&
+      report.months_done === 0 &&
+      report.new_games === 0 &&
+      !skipped
+    ) {
+      return { status: null, error: null };
+    }
     const saved = `${report.new_games} nova(s) partida(s) salva(s)`;
     const base =
       report.interrupted.kind === "cancelled"

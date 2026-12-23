@@ -1,9 +1,9 @@
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{
-    months_in_last_90_days, parse_archive, parse_archives, ChessComSource, Interruption, Month,
-    RemoteGame, SyncError, SyncProgress, SyncRange,
+    months_in_last_90_days, parse_archive, parse_archives, sync_with_sleep_hook, ChessComSource,
+    HttpSource, Interruption, Month, RemoteGame, SyncError, SyncProgress, SyncRange,
 };
-use chess_review_core::service::{AppService, ServiceError, Settings};
+use chess_review_core::service::{AppService, Settings};
 use chess_review_core::store::Store;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ struct Fake {
 
 impl ChessComSource for Fake {
     fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
-        Ok(vec![m(2026, 12), m(2026, 11)])
+        Ok(vec![m(2026, 12), m(2026, 11), m(2026, 10), m(2026, 9)])
     }
 
     fn games(&self, _user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
@@ -104,7 +104,8 @@ fn sync_recent_fetches_90_days_and_skips_closed_months_on_resync() {
     assert_eq!(report.new_games, 1);
     assert_eq!(report.months_done, 4);
     assert_eq!(report.months_total, 4);
-    assert_eq!(progress.len(), 4);
+    // 2 emissões por mês: início da busca e conclusão do mês.
+    assert_eq!(progress.len(), 8);
 
     // Segunda busca no mesmo instante: 2026-11, 2026-10 e 2026-09 estão fechados, só busca 2026-12.
     src.asked.borrow_mut().clear();
@@ -411,11 +412,13 @@ fn cancellation_during_rate_limit_wait_preserves_completed_months() {
     assert_eq!(report.months_done, 1);
     assert_eq!(report.interrupted, Some(Interruption::Cancelled));
 
-    // Cancelar antes do 1º mês -> ServiceError::Cancelled
-    let err = svc
+    // Cancelar antes do 1º mês -> Ok com Interruption::Cancelled e months_done == 0
+    let report2 = svc
         .sync_games(&src, SyncRange::Full, now, &cancel, |_| {})
-        .unwrap_err();
-    assert!(matches!(err, ServiceError::Cancelled), "{err}");
+        .unwrap();
+    assert_eq!(report2.months_done, 0);
+    assert_eq!(report2.new_games, 0);
+    assert_eq!(report2.interrupted, Some(Interruption::Cancelled));
 }
 
 #[test]
@@ -443,17 +446,6 @@ fn user_not_found_on_months_returns_clear_error() {
         )
         .unwrap_err();
     assert!(err.to_string().contains("não encontrado"), "{err}");
-}
-
-#[test]
-fn progress_not_unused() {
-    let p = SyncProgress {
-        month: m(2026, 12),
-        done: 1,
-        total: 2,
-        new_games: 3,
-    };
-    assert_eq!(p.done, 1);
 }
 
 type HttpResponse = (&'static str, Vec<(&'static str, &'static str)>, String);
@@ -542,4 +534,380 @@ fn http_source_handles_status_codes_retry_after_and_large_body() {
     // 7. Corpo > 10 MB (11 MB) é lido normalmente
     let big = http.games("JogadorA", m(2026, 12)).unwrap();
     assert_eq!(big.len(), 1);
+}
+
+#[test]
+fn recent_with_nonexistent_user_returns_404_and_writes_no_sync_months() {
+    let base = spawn_http_server(vec![("404 Not Found", vec![], String::new())]);
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "naoexiste");
+    let http = HttpSource::with_base_url("test", &base);
+    let cancel = AtomicBool::new(false);
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+
+    let err = svc
+        .sync_games(&http, SyncRange::Recent, now, &cancel, |_| {})
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            chess_review_core::service::ServiceError::Sync(SyncError::UserNotFound(_))
+        ),
+        "{err}"
+    );
+    assert!(store.synced_months("naoexiste").unwrap().is_empty());
+}
+
+#[test]
+fn recent_intersects_90_days_with_months_and_always_includes_current_month() {
+    struct PartialArchives {
+        asked: RefCell<Vec<Month>>,
+    }
+    impl ChessComSource for PartialArchives {
+        fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+            // Apenas 2026-10 está nos archives; 2026-12 (mês atual) deve ser incluído mesmo ausente.
+            Ok(vec![m(2026, 10), m(2025, 1)])
+        }
+        fn games(&self, _user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+            self.asked.borrow_mut().push(month);
+            Ok(vec![])
+        }
+    }
+
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    let src = PartialArchives {
+        asked: RefCell::new(vec![]),
+    };
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let report = svc
+        .sync_games(
+            &src,
+            SyncRange::Recent,
+            now,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(*src.asked.borrow(), vec![m(2026, 12), m(2026, 10)]);
+    assert_eq!(report.months_done, 2);
+}
+
+#[test]
+fn rate_limit_on_months_retries_and_succeeds() {
+    struct RateLimitedMonths {
+        calls: Cell<usize>,
+    }
+    impl ChessComSource for RateLimitedMonths {
+        fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+            let n = self.calls.get() + 1;
+            self.calls.set(n);
+            if n == 1 {
+                Err(SyncError::RateLimited {
+                    retry_after: Some(Duration::ZERO),
+                })
+            } else {
+                Ok(vec![m(2026, 12)])
+            }
+        }
+        fn games(&self, _user: &str, _month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+            Ok(vec![])
+        }
+    }
+
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    let src = RateLimitedMonths {
+        calls: Cell::new(0),
+    };
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    for range in [SyncRange::Full, SyncRange::Recent] {
+        src.calls.set(0);
+        let r = svc
+            .sync_games(&src, range, now, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        assert_eq!(src.calls.get(), 2);
+        assert_eq!(r.months_done, 1);
+    }
+}
+
+#[test]
+fn db_error_after_first_month_returns_ok_with_interrupted_failed_and_preserves_games() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chess-review.db");
+    let store = Store::open(&db_path).unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+
+    struct TwoMonthSource {
+        db_path: std::path::PathBuf,
+        calls: Cell<usize>,
+    }
+    impl ChessComSource for TwoMonthSource {
+        fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+            Ok(vec![m(2026, 12), m(2026, 11)])
+        }
+        fn games(&self, _user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+            let n = self.calls.get() + 1;
+            self.calls.set(n);
+            if n == 2 {
+                rusqlite::Connection::open(&self.db_path)
+                    .unwrap()
+                    .execute_batch(
+                        "CREATE TRIGGER boom BEFORE INSERT ON games BEGIN
+                            SELECT RAISE(ABORT, 'disco cheio');
+                         END;",
+                    )
+                    .unwrap();
+            }
+            Ok(vec![RemoteGame {
+                url: format!("https://chess.com/g/{month}"),
+                pgn:
+                    "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n\n1. e4 e5 1-0\n"
+                        .into(),
+                end_time: 100,
+                rules: "chess".into(),
+            }])
+        }
+    }
+
+    let src = TwoMonthSource {
+        db_path: db_path.clone(),
+        calls: Cell::new(0),
+    };
+    let report = svc
+        .sync_games(
+            &src,
+            SyncRange::Recent,
+            now,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(report.new_games, 1);
+    assert_eq!(report.months_done, 1);
+    assert!(
+        matches!(
+            report.interrupted,
+            Some(Interruption::Failed { ref message }) if message.contains("disco cheio")
+        ),
+        "{:?}",
+        report.interrupted
+    );
+    assert_eq!(svc.list_games().unwrap().len(), 1);
+}
+
+#[test]
+fn open_month_within_48h_is_not_recorded_in_sync_months() {
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    // 2026-07-02T23:59:59Z -> junho ainda está aberto (< 48h após fim de junho).
+    let now = unix_utc(2026, 7, 2, 23, 59, 59);
+
+    struct JuneJuly;
+    impl ChessComSource for JuneJuly {
+        fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+            Ok(vec![m(2026, 7), m(2026, 6)])
+        }
+        fn games(&self, _user: &str, _month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+            Ok(vec![])
+        }
+    }
+
+    let report = svc
+        .sync_games(
+            &JuneJuly,
+            SyncRange::Full,
+            now,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(report.months_done, 2);
+    assert!(store.synced_months("jogadora").unwrap().is_empty());
+}
+
+#[test]
+fn save_month_games_rolls_back_completely_on_mid_month_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("chess-review.db");
+    let store = Store::open(&db_path).unwrap();
+
+    // Falha na 2ª inserção de games do mês.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail_second BEFORE INSERT ON games
+             WHEN (SELECT COUNT(*) FROM games) >= 1
+             BEGIN
+                 SELECT RAISE(ABORT, 'falha no meio');
+             END;",
+        )
+        .unwrap();
+
+    let h = chess_review_core::pgn::Headers {
+        white: "JogadorA".into(),
+        black: "JogadorB".into(),
+        white_elo: None,
+        black_elo: None,
+        result: "1-0".into(),
+        date: None,
+        link: None,
+        time_control: None,
+        eco: None,
+        raw: Default::default(),
+    };
+    let prepared = vec![
+        ("k1".to_string(), h.clone(), "1. e4 *".to_string()),
+        ("k2".to_string(), h, "1. d4 *".to_string()),
+    ];
+    let err = store
+        .save_month_games("jogadora", "2026-11", Some(1_797_768_000), &prepared)
+        .unwrap_err();
+    assert!(err.to_string().contains("falha no meio"), "{err}");
+
+    let count: i64 = rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0, "primeiro jogo não deveria ter sido commitado");
+    assert!(store.synced_months("jogadora").unwrap().is_empty());
+}
+
+#[test]
+fn rate_limit_caps_retry_after_at_60s_and_uses_5_15_45_backoff() {
+    struct FourTwoNineSource {
+        responses: RefCell<Vec<Result<Vec<RemoteGame>, SyncError>>>,
+    }
+    impl ChessComSource for FourTwoNineSource {
+        fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+            Ok(vec![m(2026, 12)])
+        }
+        fn games(&self, _user: &str, _month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+            self.responses.borrow_mut().remove(0)
+        }
+    }
+
+    let store = Store::open_in_memory().unwrap();
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let cancel = AtomicBool::new(false);
+
+    // Sem Retry-After -> backoff [5s, 15s, 45s]
+    let src_backoff = FourTwoNineSource {
+        responses: RefCell::new(vec![
+            Err(SyncError::RateLimited { retry_after: None }),
+            Err(SyncError::RateLimited { retry_after: None }),
+            Err(SyncError::RateLimited { retry_after: None }),
+            Ok(vec![]),
+        ]),
+    };
+    let mut waits = Vec::new();
+    let r = sync_with_sleep_hook(
+        &src_backoff,
+        &store,
+        "jogadora",
+        SyncRange::Full,
+        now,
+        &cancel,
+        |_| {},
+        |d| {
+            waits.push(d);
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(r.months_done, 1);
+    assert_eq!(
+        waits,
+        vec![
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+            Duration::from_secs(45),
+        ]
+    );
+
+    // Com Retry-After de 300s -> limitado a 60s
+    let src_cap = FourTwoNineSource {
+        responses: RefCell::new(vec![
+            Err(SyncError::RateLimited {
+                retry_after: Some(Duration::from_secs(300)),
+            }),
+            Ok(vec![]),
+        ]),
+    };
+    let mut cap_waits = Vec::new();
+    let r2 = sync_with_sleep_hook(
+        &src_cap,
+        &store,
+        "jogadora",
+        SyncRange::Full,
+        now,
+        &cancel,
+        |_| {},
+        |d| {
+            cap_waits.push(d);
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(r2.months_done, 1);
+    assert_eq!(cap_waits, vec![Duration::from_secs(60)]);
+}
+
+#[test]
+fn http_source_times_out_on_silent_server() {
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _holder = std::thread::spawn(move || {
+        // Aceita a conexão e não envia resposta até o cliente dar timeout.
+        let (_stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    });
+
+    let http = HttpSource::with_base_url_and_timeout(
+        "test",
+        &format!("http://{addr}"),
+        Duration::from_millis(100),
+    );
+    let err = http.months("JogadorA").unwrap_err();
+    assert!(matches!(err, SyncError::Network(_)), "{err}");
+}
+
+#[test]
+fn progress_reports_month_at_start_and_completion() {
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    let src = Fake {
+        asked: RefCell::new(vec![]),
+        fail: false,
+    };
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let mut events: Vec<SyncProgress> = Vec::new();
+    svc.sync_games(&src, SyncRange::Recent, now, &AtomicBool::new(false), |p| {
+        events.push(p)
+    })
+    .unwrap();
+
+    assert_eq!(events.len(), 8);
+    // Primeiro mês (2026-12): início com done=0, fim com done=1 e new_games=1
+    assert_eq!(
+        events[0],
+        SyncProgress {
+            month: m(2026, 12),
+            done: 0,
+            total: 4,
+            new_games: 0,
+        }
+    );
+    assert_eq!(
+        events[1],
+        SyncProgress {
+            month: m(2026, 12),
+            done: 1,
+            total: 4,
+            new_games: 1,
+        }
+    );
 }

@@ -308,7 +308,7 @@ impl AppService<'_> {
 }
 ```
 
-- `Err` só quando nada foi buscado: sem usuário, usuário não encontrado ou falha antes do primeiro mês concluído. Depois disso, `Ok` com `interrupted`.
+- `Err` só quando nada foi buscado: sem usuário, usuário não encontrado ou falha antes do primeiro mês concluído. Cancelar (mesmo antes do primeiro mês concluído) ou falhar depois do primeiro mês devolve `Ok` com `interrupted`.
 - `total_games` conta as partidas lidas nesta busca. Os meses pulados por estarem fechados não entram em `months_total`.
 - O download acontece **fora** da transação. As partidas do mês e a linha em `sync_months` entram na mesma transação.
 - `HttpSource`: `http_status_as_error(false)`, para ler o status e `Retry-After`; tempo máximo de 60 s por requisição; corpo de até 64 MB.
