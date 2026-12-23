@@ -1,7 +1,7 @@
 # Spec: P7 — Atualização pelo app (`tauri-plugin-updater`)
 
 - **Data:** 2026-12-22 (revisada em 2026-12-22)
-- **Status:** Em implementação
+- **Status:** Implementada, com itens [não verificados em uso real](#não-verificado-em-uso-real)
 - **Spec pai:** [2026-12-21-chess-review-design.md](2026-12-21-chess-review-design.md)
 - **Spec anterior:** [2026-12-22-p6-plug-and-play-releases.md](2026-12-22-p6-plug-and-play-releases.md)
 - **Plano:** [../plans/2026-12-22-p7-auto-updater.md](../plans/2026-12-22-p7-auto-updater.md)
@@ -293,11 +293,24 @@ Saída 0 em sucesso. Em falha, saída diferente de 0 e motivo em stderr.
 
 ## 7. Registro da implementação
 
-### Situação em 2026-12-22
+### Situação em 2026-12-23
 
 - O repositório é público, e o secret `TAURI_SIGNING_PRIVATE_KEY` foi recriado. A chave não tem senha.
 - O Actions roda no repositório novo. O CI do PR compila o app, sem assinatura, em Windows e Linux.
-- O `release.yml` ainda não rodou. Os critérios 5 a 10 dependem das Releases `v0.2.0` e `v0.2.1` (Fases 6 e 7 do plano), e o critério 11, de uma execução no Windows. Por isso a spec continua "Em implementação".
+- O `release.yml` rodou para as tags `v0.2.0` e `v0.2.1` e publicou as duas Releases com os sete arquivos previstos (critério 5).
+- O `latest.json`, as URLs dele e as assinaturas foram conferidos sem login (critério 6).
+- No Windows, o usuário instalou a `0.2.0` sobre a `0.1.0` com sucesso (critério 7) e confirmou que a atualização pelo botão, da `0.2.0` para a `0.2.1`, deu certo (critério 8, parte do Windows instalado).
+
+### Não verificado em uso real
+
+A P7 foi encerrada com a prova do botão no Windows instalado. Não há relato de uso real destes itens:
+
+- aviso com análise em andamento, com "Depois" e "Interromper e atualizar" (critério 9);
+- atualização pelo AppImage (critério 8), inclusive em pasta sem escrita (critério 10);
+- aviso com "Abrir Releases" no portátil e no pacote Arch (critério 8);
+- script local do Windows (critério 11).
+
+As regras do aviso, dos dois banners e da tela de erro têm testes automáticos, com a API simulada. Isso não substitui a prova no app.
 
 ### Diferenças em relação ao contrato
 
