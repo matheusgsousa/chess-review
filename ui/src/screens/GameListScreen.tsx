@@ -1,90 +1,74 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import {
-  getSettings,
   importPgn,
   importPgnFile,
   listGames,
   pickPgnFile,
-  syncGames,
   type GameRow,
 } from "../api/tauri";
 import { Icon } from "../components/ui/Icon";
 import { errorMessage, formatDate, formatTimeControl } from "../lib/format";
+import { formatSkippedNotice, useSync } from "../lib/sync";
 
 interface GameListScreenProps {
   onSelectGame: (gameId: number) => void;
   onOpenSettings: () => void;
 }
 
-/** Se as configurações não puderem ser lidas, a sincronização segue e relata o próprio erro. */
-async function hasNoUser(): Promise<boolean> {
-  try {
-    return (await getSettings()).chesscom_user.trim() === "";
-  } catch {
-    return false;
-  }
-}
-
 export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenProps) {
+  const sync = useSync();
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [needsUser, setNeedsUser] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localStatus, setLocalStatus] = useState<string | null>(null);
 
+  const [confirmFullSync, setConfirmFullSync] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [pgnText, setPgnText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  async function loadGames() {
-    const list = await listGames();
-    setGames(list);
-  }
-
-  async function handleSync(isInitial: boolean) {
-    setSyncing(true);
-    setError(null);
-    if (!isInitial) setStatus(null);
+  const loadGames = useCallback(async () => {
     try {
-      const noUser = await hasNoUser();
-      setNeedsUser(noUser);
-      if (!noUser) {
-        const report = await syncGames();
-        if (!isInitial || report.new_games > 0) {
-          setStatus(`${report.new_games} nova(s) partida(s) sincronizada(s).`);
-        }
-      }
+      const list = await listGames();
+      setGames(list);
     } catch (err) {
-      setError(`Não foi possível sincronizar com o chess.com: ${errorMessage(err)}`);
+      setLocalError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
     } finally {
-      try {
-        await loadGames();
-      } catch (err) {
-        setError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
-      }
-      setSyncing(false);
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void handleSync(true);
-  }, []);
+    void loadGames();
+  }, [loadGames, sync.gamesRevision]);
+
+  function formatImportStatus(newGames: number, totalGames: number, variants: number, unreadable: number) {
+    const base = `${newGames} partida(s) importada(s) de ${totalGames}.`;
+    const skipped = formatSkippedNotice(variants, unreadable);
+    return skipped ? `${base} ${skipped}` : base;
+  }
 
   async function handleImportSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setStatus(null);
+    setLocalError(null);
+    setLocalStatus(null);
+    sync.clearMessages();
     setImporting(true);
     try {
       const report = await importPgn(pgnText);
-      setStatus(`${report.new_games} partida(s) importada(s) de ${report.total_games}.`);
+      setLocalStatus(
+        formatImportStatus(
+          report.new_games,
+          report.total_games,
+          report.skipped_variants,
+          report.skipped_unreadable,
+        ),
+      );
       setPgnText("");
       setShowImport(false);
       await loadGames();
     } catch (err) {
-      setError(`Erro ao importar PGN: ${errorMessage(err)}`);
+      setLocalError(`Erro ao importar PGN: ${errorMessage(err)}`);
     } finally {
       setImporting(false);
     }
@@ -98,23 +82,34 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
   }
 
   async function handlePickPgnFile() {
-    setError(null);
-    setStatus(null);
+    setLocalError(null);
+    setLocalStatus(null);
+    sync.clearMessages();
     setImporting(true);
     try {
       const path = await pickPgnFile();
       if (!path) return;
       const report = await importPgnFile(path);
-      setStatus(`${report.new_games} partida(s) importada(s) de ${report.total_games}.`);
+      setLocalStatus(
+        formatImportStatus(
+          report.new_games,
+          report.total_games,
+          report.skipped_variants,
+          report.skipped_unreadable,
+        ),
+      );
       setPgnText("");
       setShowImport(false);
       await loadGames();
     } catch (err) {
-      setError(`Erro ao importar arquivo PGN: ${errorMessage(err)}`);
+      setLocalError(`Erro ao importar arquivo PGN: ${errorMessage(err)}`);
     } finally {
       setImporting(false);
     }
   }
+
+  const error = localError ?? sync.error;
+  const status = localStatus ?? sync.status;
 
   return (
     <section className="page scroll">
@@ -124,18 +119,31 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
           <button
             type="button"
             className="btn btn--primary"
-            onClick={() => void handleSync(false)}
-            disabled={syncing}
+            onClick={() => {
+              setLocalError(null);
+              setLocalStatus(null);
+              setConfirmFullSync(false);
+              sync.start("recent");
+            }}
+            disabled={sync.syncing}
           >
             <Icon name="sync" size={16} />
-            {syncing ? "Sincronizando..." : "Sincronizar"}
+            {sync.syncing ? "Sincronizando..." : "Sincronizar"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setConfirmFullSync(true)}
+            disabled={sync.syncing}
+          >
+            Buscar histórico completo
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => {
               setShowImport((v) => !v);
-              setError(null);
+              setLocalError(null);
             }}
           >
             <Icon name="import" size={16} />
@@ -143,6 +151,48 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
           </button>
         </div>
       </header>
+
+      {sync.syncing && (
+        <div role="status" className="banner banner--info banner--action">
+          <span>
+            {sync.progress
+              ? `Buscando ${sync.progress.month} · ${sync.progress.done} de ${sync.progress.total} meses · ${sync.progress.new_games} novas`
+              : "Sincronizando com o chess.com..."}
+          </span>
+          <button type="button" className="btn" onClick={() => void sync.cancel()}>
+            Cancelar
+          </button>
+        </div>
+      )}
+
+      {confirmFullSync && !sync.syncing && (
+        <div role="region" aria-label="Confirmar busca de histórico completo" className="banner banner--info banner--action">
+          <span>
+            Buscar todo o histórico do chess.com pode levar alguns minutos. Deseja continuar?
+          </span>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => {
+                setConfirmFullSync(false);
+                setLocalError(null);
+                setLocalStatus(null);
+                sync.start("full");
+              }}
+            >
+              Confirmar busca completa
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setConfirmFullSync(false)}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="banner banner--error">
@@ -155,7 +205,7 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
         </div>
       )}
 
-      {needsUser && (
+      {sync.needsUser && (
         <div className="banner banner--info banner--action">
           <span>
             Informe seu usuário do chess.com em Configurações para sincronizar

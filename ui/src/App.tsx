@@ -4,6 +4,7 @@ import { AppShell } from "./components/layout/AppShell";
 import type { Page } from "./components/layout/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { AnalysisProvider } from "./lib/analysis";
+import { SyncProvider, useSync } from "./lib/sync";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -53,47 +54,85 @@ export function App() {
   }, [handleUpdateFound]);
 
   return (
-    <AnalysisProvider>
-      <AppShell
-        page={page}
-        onNavigate={setPage}
-        notice={
-          update && (
-            <UpdateBanner
-              key={update.version}
-              update={update}
-              onBusyChange={handleUpdatingChange}
-            />
-          )
-        }
-      >
-        {page === "games" && (
-          <GameListScreen
-            onSelectGame={(gameId) => {
-              setReviewedId(gameId);
-              setPage("review");
-            }}
-            onOpenSettings={() => setPage("settings")}
+    <SyncProvider>
+      <AnalysisProvider>
+        <AppContent
+          page={page}
+          setPage={setPage}
+          reviewedId={reviewedId}
+          setReviewedId={setReviewedId}
+          update={update}
+          handleUpdateFound={handleUpdateFound}
+          handleUpdatingChange={handleUpdatingChange}
+        />
+      </AnalysisProvider>
+    </SyncProvider>
+  );
+}
+
+interface AppContentProps {
+  page: Page;
+  setPage: (p: Page) => void;
+  reviewedId: number | null;
+  setReviewedId: (id: number | null) => void;
+  update: AvailableUpdate | null;
+  handleUpdateFound: (found: AvailableUpdate) => void;
+  handleUpdatingChange: (busy: boolean) => void;
+}
+
+function AppContent({
+  page,
+  setPage,
+  reviewedId,
+  setReviewedId,
+  update,
+  handleUpdateFound,
+  handleUpdatingChange,
+}: AppContentProps) {
+  const sync = useSync();
+
+  return (
+    <AppShell
+      page={page}
+      onNavigate={setPage}
+      notice={
+        update && (
+          <UpdateBanner
+            key={update.version}
+            update={update}
+            onBusyChange={handleUpdatingChange}
           />
-        )}
-        {page === "review" &&
-          (reviewedId === null ? (
-            <div className="empty-state">
-              <h1>Nenhuma partida selecionada</h1>
-              <p>Escolha uma partida para revisar.</p>
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => setPage("games")}
-              >
-                Ver partidas
-              </button>
-            </div>
-          ) : (
-            <ReviewScreen key={reviewedId} gameId={reviewedId} onBack={() => setPage("games")} />
-          ))}
-        {page === "settings" && <SettingsScreen onUpdateFound={handleUpdateFound} />}
-      </AppShell>
-    </AnalysisProvider>
+        )
+      }
+    >
+      {page === "games" && (
+        <GameListScreen
+          onSelectGame={(gameId) => {
+            setReviewedId(gameId);
+            setPage("review");
+          }}
+          onOpenSettings={() => setPage("settings")}
+        />
+      )}
+      {page === "review" &&
+        (reviewedId === null ? (
+          <div className="empty-state">
+            <h1>Nenhuma partida selecionada</h1>
+            <p>Escolha uma partida para revisar.</p>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => setPage("games")}
+            >
+              Ver partidas
+            </button>
+          </div>
+        ) : (
+          <ReviewScreen key={reviewedId} gameId={reviewedId} onBack={() => setPage("games")} />
+        ))}
+      {page === "settings" && (
+        <SettingsScreen onUpdateFound={handleUpdateFound} onUserSaved={sync.onUserSaved} />
+      )}
+    </AppShell>
   );
 }

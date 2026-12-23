@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -103,6 +103,7 @@ describe("App", () => {
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
     });
 
     it("abre em Partidas e leva às três telas, sem Dashboard", async () => {
@@ -246,6 +247,52 @@ describe("App", () => {
 
       expect(await screen.findByRole("alert")).toHaveTextContent("indisponível");
       expect(await find("Cancelar análise")).toBeInTheDocument();
+    });
+
+    it("voltar da Revisão não sincroniza de novo e mudar o usuário em Configurações dispara nova sincronização", async () => {
+      const user = userEvent.setup();
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorA" });
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 2,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 1,
+        months_total: 1,
+        interrupted: null,
+      });
+      vi.mocked(tauriApi.saveSettings).mockResolvedValue();
+
+      render(<App />);
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
+
+      await user.click(await screen.findByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Partidas" },
+        ),
+      );
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+      expect(tauriApi.syncGames).toHaveBeenCalledTimes(1);
+
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Configurações" },
+        ),
+      );
+      const input = await screen.findByLabelText(/Usuário do chess\.com/i);
+      await user.clear(input);
+      await user.type(input, "JogadorB");
+      await user.click(screen.getByRole("button", { name: "Salvar configurações" }));
+
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(2));
     });
   });
 

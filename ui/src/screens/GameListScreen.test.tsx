@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
+import { SyncProvider } from "../lib/sync";
 import { GameListScreen } from "./GameListScreen";
 
 vi.mock("../api/tauri");
@@ -43,6 +44,31 @@ function importReport(new_games: number, total_games: number): tauriApi.ImportRe
   return { new_games, total_games, skipped_variants: 0, skipped_unreadable: 0 };
 }
 
+function syncReport(
+  new_games: number,
+  total_games: number,
+  extra: Partial<tauriApi.SyncReport> = {},
+): tauriApi.SyncReport {
+  return {
+    new_games,
+    total_games,
+    skipped_variants: 0,
+    skipped_unreadable: 0,
+    months_done: 1,
+    months_total: 1,
+    interrupted: null,
+    ...extra,
+  };
+}
+
+function renderScreen(onSelectGame = () => {}, onOpenSettings = () => {}) {
+  return render(
+    <SyncProvider>
+      <GameListScreen onSelectGame={onSelectGame} onOpenSettings={onOpenSettings} />
+    </SyncProvider>,
+  );
+}
+
 function settingsFor(chesscom_user: string): tauriApi.Settings {
   return { stockfish_path: "", depth: 18, threads: 2, hash_mb: 128, chesscom_user };
 }
@@ -54,6 +80,7 @@ describe("GameListScreen", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(tauriApi.getSettings).mockResolvedValue(settingsFor("JogadorA"));
+    vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
   });
 
   it("sincroniza ao abrir e exibe partidas locais mesmo quando a rede falha", async () => {
@@ -62,7 +89,7 @@ describe("GameListScreen", () => {
     );
     vi.mocked(tauriApi.listGames).mockResolvedValueOnce(sampleGames);
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
+    renderScreen();
 
     await waitFor(() => {
       expect(screen.getByText(/Oponente1/)).toBeInTheDocument();
@@ -77,14 +104,14 @@ describe("GameListScreen", () => {
   it("sincroniza manualmente ao clicar em Sincronizar e importa PGN válido ou mostra erro", async () => {
     const user = userEvent.setup();
     vi.mocked(tauriApi.syncGames)
-      .mockResolvedValueOnce(importReport(0, 2))
-      .mockResolvedValueOnce(importReport(1, 3));
+      .mockResolvedValueOnce(syncReport(0, 2))
+      .mockResolvedValueOnce(syncReport(1, 3));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
     vi.mocked(tauriApi.importPgn)
       .mockRejectedValueOnce(new Error("nenhuma partida encontrada no PGN"))
       .mockResolvedValueOnce(importReport(1, 1));
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
+    renderScreen();
 
     await waitFor(() => expect(screen.getByText(/Oponente1/)).toBeInTheDocument());
 
@@ -114,12 +141,12 @@ describe("GameListScreen", () => {
 
   it("importa arquivo .pgn via diálogo nativo", async () => {
     const user = userEvent.setup();
-    vi.mocked(tauriApi.syncGames).mockResolvedValueOnce(importReport(0, 2));
+    vi.mocked(tauriApi.syncGames).mockResolvedValueOnce(syncReport(0, 2));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
     vi.mocked(tauriApi.pickPgnFile).mockResolvedValueOnce("/tmp/minhas-partidas.pgn");
     vi.mocked(tauriApi.importPgnFile).mockResolvedValueOnce(importReport(3, 3));
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
+    renderScreen();
 
     await waitFor(() => expect(screen.getByText(/Oponente1/)).toBeInTheDocument());
 
@@ -139,14 +166,14 @@ describe("GameListScreen", () => {
     vi.mocked(tauriApi.getSettings).mockResolvedValue(settingsFor(""));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={onOpenSettings} />);
+    renderScreen(() => {}, onOpenSettings);
 
     expect(await screen.findByText(/Oponente1/)).toBeInTheDocument();
     expect(screen.getByText(invite, { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Sincronizar" }));
-    await waitFor(() => expect(tauriApi.listGames).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(tauriApi.getSettings).toHaveBeenCalledTimes(2));
     expect(screen.getByText(invite, { exact: false })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(tauriApi.syncGames).not.toHaveBeenCalled();
@@ -156,13 +183,13 @@ describe("GameListScreen", () => {
   });
 
   it("com usuário informado, não mostra o convite", async () => {
-    vi.mocked(tauriApi.syncGames).mockResolvedValue(importReport(0, 2));
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 2));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
+    renderScreen();
 
     expect(await screen.findByText(/Oponente1/)).toBeInTheDocument();
-    expect(tauriApi.syncGames).toHaveBeenCalledOnce();
+    expect(tauriApi.syncGames).toHaveBeenCalledWith("recent");
     expect(screen.queryByText(invite, { exact: false })).not.toBeInTheDocument();
   });
 
@@ -171,9 +198,66 @@ describe("GameListScreen", () => {
     vi.mocked(tauriApi.syncGames).mockRejectedValue(new Error("configurações ilegíveis"));
     vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
 
-    render(<GameListScreen onSelectGame={() => {}} onOpenSettings={() => {}} />);
+    renderScreen();
 
     expect(await screen.findByText(/Oponente1/)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(/configurações ilegíveis/i);
+  });
+
+  it("mostra progresso da sincronização, permite cancelar e pede confirmação no histórico completo", async () => {
+    const user = userEvent.setup();
+    let emitProgress: ((p: tauriApi.SyncProgress) => void) | undefined;
+    let finishSync!: (r: tauriApi.SyncReport) => void;
+    vi.mocked(tauriApi.onSyncProgress).mockImplementation(async (cb) => {
+      emitProgress = cb;
+      return () => {};
+    });
+    vi.mocked(tauriApi.syncGames)
+      .mockResolvedValueOnce(syncReport(0, 2))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishSync = resolve;
+          }),
+      );
+    vi.mocked(tauriApi.cancelSync).mockResolvedValue();
+    vi.mocked(tauriApi.listGames).mockResolvedValue(sampleGames);
+
+    renderScreen();
+    await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "Buscar histórico completo" }));
+    expect(
+      screen.getByRole("region", { name: "Confirmar busca de histórico completo" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirmar busca completa" }));
+
+    await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledWith("full"));
+    act(() => {
+      emitProgress?.({ month: "2025-03", done: 14, total: 60, new_games: 420 });
+    });
+    expect(
+      screen.getByText("Buscando 2025-03 · 14 de 60 meses · 420 novas"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(tauriApi.cancelSync).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      finishSync(
+        syncReport(420, 420, {
+          skipped_variants: 3,
+          skipped_unreadable: 1,
+          interrupted: { kind: "cancelled" },
+        }),
+      );
+    });
+
+    expect(
+      screen.getByText(/Sincronização cancelada \(420 nova\(s\) partida\(s\) salva\(s\)\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/3 partidas de variantes e 1 ilegível foram ignoradas/),
+    ).toBeInTheDocument();
   });
 });

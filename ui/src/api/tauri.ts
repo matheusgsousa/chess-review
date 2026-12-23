@@ -83,6 +83,29 @@ export interface ImportReport {
   skipped_unreadable: number;
 }
 
+export type SyncRange = "recent" | "full";
+
+export interface SyncProgress {
+  month: string;
+  done: number;
+  total: number;
+  new_games: number;
+}
+
+export type Interruption =
+  | { kind: "cancelled" }
+  | { kind: "failed"; message: string };
+
+export interface SyncReport {
+  new_games: number;
+  total_games: number;
+  skipped_variants: number;
+  skipped_unreadable: number;
+  months_done: number;
+  months_total: number;
+  interrupted: Interruption | null;
+}
+
 export interface ReviewPayload {
   game_id: number;
   white: string;
@@ -129,8 +152,20 @@ export interface AnalysisProgress {
   total: number;
 }
 
-export function syncGames(): Promise<ImportReport> {
-  return invoke<ImportReport>("sync_games");
+export function syncGames(range: SyncRange = "recent"): Promise<SyncReport> {
+  return invoke<SyncReport>("sync_games", { range });
+}
+
+export function cancelSync(): Promise<void> {
+  return invoke<void>("cancel_sync");
+}
+
+export function onSyncProgress(
+  handler: (progress: SyncProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<SyncProgress>("sync-progress", (event) => {
+    handler(event.payload);
+  });
 }
 
 export function importPgn(text: string): Promise<ImportReport> {
