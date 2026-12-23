@@ -274,7 +274,7 @@ impl<'a> AppService<'a> {
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        Ok(sync_with_source(
+        let report = sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
@@ -282,7 +282,12 @@ impl<'a> AppService<'a> {
             now,
             cancel,
             on_progress,
-        )?)
+        )?;
+        if range == SyncRange::Full && report.interrupted.is_none() {
+            let user_lower = settings.chesscom_user.trim().to_lowercase();
+            self.store.set_setting("full_sync_user", &user_lower)?;
+        }
+        Ok(report)
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {

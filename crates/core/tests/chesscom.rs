@@ -911,3 +911,47 @@ fn progress_reports_month_at_start_and_completion() {
         }
     );
 }
+
+#[test]
+fn full_sync_records_full_sync_user_only_when_complete() {
+    let store = Store::open_in_memory().unwrap();
+    let svc = setup_service(&store, "JogadorA");
+    let src = Fake {
+        asked: RefCell::new(vec![]),
+        fail: false,
+    };
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+
+    // Recent não grava full_sync_user.
+    svc.sync_games(
+        &src,
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(store.get_setting("full_sync_user").unwrap(), None);
+
+    // Full interrompido não grava full_sync_user.
+    let cancel = AtomicBool::new(false);
+    let report_cancelled = svc
+        .sync_games(&src, SyncRange::Full, now, &cancel, |p| {
+            if p.done == 0 {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+    assert!(report_cancelled.interrupted.is_some());
+    assert_eq!(store.get_setting("full_sync_user").unwrap(), None);
+
+    // Full completo grava full_sync_user em minúsculas.
+    let report_full = svc
+        .sync_games(&src, SyncRange::Full, now, &AtomicBool::new(false), |_| {})
+        .unwrap();
+    assert!(report_full.interrupted.is_none());
+    assert_eq!(
+        store.get_setting("full_sync_user").unwrap(),
+        Some("jogadora".to_string())
+    );
+}
