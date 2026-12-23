@@ -7,6 +7,8 @@ use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
 use crate::store::{import_pgn as store_import_pgn, GameRow, ImportReport, Store, StoreError};
 use shakmaty::fen::Fen;
+use shakmaty::san::SanPlus;
+use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Position};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -88,6 +90,8 @@ pub struct PlyData {
     pub review: Option<PlyReview>,
     /// Avaliação depois do lance; `None` se a partida não foi analisada.
     pub eval_after: Option<PositionEval>,
+    /// Melhor lance (SAN) na posição ANTES deste lance.
+    pub best_san: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -330,6 +334,7 @@ impl<'a> AppService<'a> {
                 clock_ms: m.clock_ms,
                 review: rev,
                 eval_after: position_evals[i + 1],
+                best_san: evals.and_then(|e| san_of(&m.fen_before, &e[i].best_uci)),
             })
             .collect();
 
@@ -370,6 +375,20 @@ fn turn_of(fen: &str) -> Color {
     }
 }
 
+/// SAN de um lance UCI, com sufixo de xeque; `None` se vazio ou ilegal na posição.
+fn san_of(fen: &str, uci: &str) -> Option<String> {
+    let position = position_of(fen)?;
+    let mv = uci.parse::<UciMove>().ok()?.to_move(&position).ok()?;
+    Some(SanPlus::from_move(position, mv).to_string())
+}
+
+fn position_of(fen: &str) -> Option<Chess> {
+    fen.parse::<Fen>()
+        .ok()?
+        .into_position(CastlingMode::Standard)
+        .ok()
+}
+
 fn analyse_position(
     engine: &mut dyn Engine,
     fen: &str,
@@ -378,11 +397,7 @@ fn analyse_position(
     match engine.analyse(fen, limit) {
         Ok(a) => Ok(a),
         Err(EngineError::NoLegalMove) => {
-            let is_mate = fen
-                .parse::<Fen>()
-                .ok()
-                .and_then(|f| f.into_position::<Chess>(CastlingMode::Standard).ok())
-                .is_some_and(|p| p.is_checkmate());
+            let is_mate = position_of(fen).is_some_and(|p| p.is_checkmate());
             Ok(Analysis {
                 score: if is_mate {
                     Score::Mate(0)

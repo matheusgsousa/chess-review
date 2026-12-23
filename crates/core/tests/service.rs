@@ -487,3 +487,32 @@ fn analise_parcial_nao_mostra_avaliacoes() {
     assert!(!review.analysed);
     assert_eq!(evals_of(&review), vec![None; 6]);
 }
+
+#[test]
+fn o_melhor_lance_vem_em_notacao_de_xadrez() {
+    // Posição antes do lance `n`, com `best` como melhor lance do motor nela.
+    let best_san = |pgn: &str, n: usize, best: &'static str| {
+        let mut script = vec![(Score::Cp(0), ""); n];
+        script.push((Score::Cp(0), best));
+        script.resize(60, (Score::Cp(0), ""));
+        review_with(pgn, script).plies[n].best_san.clone()
+    };
+    let san = |s: &str| Some(s.to_string());
+
+    assert_eq!(best_san("1. e4 *", 0, "g1f3"), san("Nf3"));
+    let italian = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 *";
+    assert_eq!(best_san(italian, 6, "e1g1"), san("O-O"));
+    let promotion = "1. a4 b5 2. axb5 a6 3. bxa6 Bb7 4. a7 e6 5. h3 *";
+    assert_eq!(best_san(promotion, 8, "a7b8q"), san("axb8=Q"));
+    assert_eq!(best_san(promotion, 8, "a7b8n"), san("axb8=N"));
+    assert_eq!(
+        best_san("1. e4 f6 2. d4 a6 3. a3 *", 4, "d1h5"),
+        san("Qh5+")
+    );
+    assert_eq!(best_san("1. f3 e5 2. g4 a6 *", 3, "d8h4"), san("Qh4#"));
+
+    // Sem lance do motor, ou com um lance impossível, não há sugestão nem erro.
+    assert_eq!(best_san("1. e4 *", 0, ""), None);
+    assert_eq!(best_san("1. e4 *", 0, "e2e5"), None);
+    assert_eq!(best_san("1. e4 *", 0, "lixo"), None);
+}
