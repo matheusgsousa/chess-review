@@ -50,6 +50,10 @@ export function formatAccuracy(value: number | null): string {
   return value === null ? "—" : `${oneDecimal.format(value)}%`;
 }
 
+export function formatPercent(value: number | null): string {
+  return value === null ? "—" : `${oneDecimal.format(value)}%`;
+}
+
 export function formatClock(clockMs: number | null): string | null {
   if (clockMs === null || clockMs < 0) return null;
   const total = Math.floor(clockMs / 1000);

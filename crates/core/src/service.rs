@@ -4,7 +4,7 @@ use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{
     sync_with_source, ChessComSource, SyncError, SyncProgress, SyncRange, SyncReport,
 };
-use crate::classify::{classify, ClassifyError, PlyReview};
+use crate::classify::{classify, ClassifyError, MoveClass, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
 use crate::store::{
@@ -53,7 +53,7 @@ impl Default for Settings {
     }
 }
 
-pub const SUMMARY_VERSION: u32 = 2;
+pub const SUMMARY_VERSION: u32 = 3;
 const SUMMARY_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -62,6 +62,62 @@ pub enum UserResult {
     Win,
     Loss,
     Draw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DashboardRange {
+    #[serde(rename = "30d")]
+    Days30,
+    #[serde(rename = "90d")]
+    Days90,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AccuracyPoint {
+    pub game_id: i64,
+    pub date: String,
+    pub accuracy: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct MoveCounts {
+    pub book: u32,
+    pub best: u32,
+    pub excellent: u32,
+    pub good: u32,
+    pub inaccuracy: u32,
+    pub mistake: u32,
+    pub blunder: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OpeningStat {
+    pub name: String,
+    pub eco: String,
+    pub games: u32,
+    pub winrate: Option<f32>,
+    pub avg_accuracy: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct DashboardStats {
+    pub has_user: bool,
+    pub full_sync_complete: bool,
+    pub total_games: u32,
+    pub analyzed_games: u32,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+    pub winrate_white: Option<f32>,
+    pub games_white: u32,
+    pub winrate_black: Option<f32>,
+    pub games_black: u32,
+    pub avg_accuracy: Option<f32>,
+    pub accuracy_trend: Vec<AccuracyPoint>,
+    pub move_distribution: MoveCounts,
+    pub top_openings: Vec<OpeningStat>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -274,7 +330,7 @@ impl<'a> AppService<'a> {
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        Ok(sync_with_source(
+        let report = sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
@@ -282,25 +338,241 @@ impl<'a> AppService<'a> {
             now,
             cancel,
             on_progress,
-        )?)
+        )?;
+        if range == SyncRange::Full && report.interrupted.is_none() {
+            let user_lower = settings.chesscom_user.trim().to_lowercase();
+            self.store.set_setting("full_sync_user", &user_lower)?;
+        }
+        Ok(report)
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {
         Ok(store_import_pgn(self.store, text)?)
     }
 
-    pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
-        let summaries = self.store.populate_and_list_game_summaries(
+    fn ensure_summaries(&self) -> Result<Vec<GameSummaryRow>, ServiceError> {
+        Ok(self.store.populate_and_list_game_summaries(
             SUMMARY_VERSION,
             SUMMARY_BATCH_SIZE,
             |pgn, evals_json| compute_summary(pgn, evals_json, self.book),
-        )?;
+        )?)
+    }
+
+    pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
+        let summaries = self.ensure_summaries()?;
 
         let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
         Ok(summaries
             .into_iter()
             .map(|row| game_row_from_summary(row, &user))
             .collect())
+    }
+
+    /// `now`: segundos Unix UTC para calcular as janelas de 30 e 90 dias.
+    pub fn get_dashboard_stats(
+        &self,
+        range: DashboardRange,
+        now: i64,
+    ) -> Result<DashboardStats, ServiceError> {
+        let user_lower = self.get_settings()?.chesscom_user.trim().to_lowercase();
+        if user_lower.is_empty() {
+            return Ok(DashboardStats {
+                has_user: false,
+                full_sync_complete: false,
+                total_games: 0,
+                analyzed_games: 0,
+                wins: 0,
+                draws: 0,
+                losses: 0,
+                winrate_white: None,
+                games_white: 0,
+                winrate_black: None,
+                games_black: 0,
+                avg_accuracy: None,
+                accuracy_trend: Vec::new(),
+                move_distribution: MoveCounts::default(),
+                top_openings: Vec::new(),
+            });
+        }
+
+        let full_sync_complete =
+            self.store.get_setting("full_sync_user")?.as_deref() == Some(user_lower.as_str());
+        let cutoff = match range {
+            DashboardRange::Days30 => Some(civil_date_from_unix(now - 29 * 86_400)),
+            DashboardRange::Days90 => Some(civil_date_from_unix(now - 89 * 86_400)),
+            DashboardRange::All => None,
+        };
+
+        let summaries = self.ensure_summaries()?;
+
+        let mut total_games: u32 = 0;
+        let mut analyzed_games: u32 = 0;
+        let mut wins: u32 = 0;
+        let mut draws: u32 = 0;
+        let mut losses: u32 = 0;
+        let mut games_white: u32 = 0;
+        let mut wins_white: u32 = 0;
+        let mut decided_white: u32 = 0;
+        let mut games_black: u32 = 0;
+        let mut wins_black: u32 = 0;
+        let mut decided_black: u32 = 0;
+        let mut acc_sum: f64 = 0.0;
+        let mut accuracy_trend: Vec<AccuracyPoint> = Vec::new();
+        let mut move_distribution = MoveCounts::default();
+
+        #[derive(Default)]
+        struct OpeningAcc {
+            games: u32,
+            wins: u32,
+            decided: u32,
+            acc_sum: f64,
+            acc_count: u32,
+        }
+        let mut openings: std::collections::HashMap<(String, String), OpeningAcc> =
+            std::collections::HashMap::new();
+
+        for row in &summaries {
+            let Some(color) = user_color_of(&row.white, &row.black, &user_lower) else {
+                continue;
+            };
+            if let Some(ref min_date) = cutoff {
+                match row.date.as_deref() {
+                    Some(d) if is_valid_civil_date(d) && d >= min_date.as_str() => {}
+                    _ => continue,
+                }
+            }
+
+            total_games += 1;
+            let result = user_result_of(color, &row.result);
+            match result {
+                Some(UserResult::Win) => wins += 1,
+                Some(UserResult::Draw) => draws += 1,
+                Some(UserResult::Loss) => losses += 1,
+                None => {}
+            }
+
+            match color {
+                Color::White => {
+                    games_white += 1;
+                    if let Some(r) = result {
+                        decided_white += 1;
+                        if r == UserResult::Win {
+                            wins_white += 1;
+                        }
+                    }
+                }
+                Color::Black => {
+                    games_black += 1;
+                    if let Some(r) = result {
+                        decided_black += 1;
+                        if r == UserResult::Win {
+                            wins_black += 1;
+                        }
+                    }
+                }
+            }
+
+            let user_acc = match (row.ply_count, row.accuracy_white, row.accuracy_black) {
+                (Some(_), Some(aw), Some(ab)) => Some(match color {
+                    Color::White => aw,
+                    Color::Black => ab,
+                }),
+                _ => None,
+            };
+
+            if let Some(acc) = user_acc {
+                analyzed_games += 1;
+                acc_sum += acc as f64;
+                match color {
+                    Color::White => {
+                        move_distribution.book += row.white_book.unwrap_or(0);
+                        move_distribution.best += row.white_best.unwrap_or(0);
+                        move_distribution.excellent += row.white_excellent.unwrap_or(0);
+                        move_distribution.good += row.white_good.unwrap_or(0);
+                        move_distribution.inaccuracy += row.white_inaccuracy.unwrap_or(0);
+                        move_distribution.mistake += row.white_mistake.unwrap_or(0);
+                        move_distribution.blunder += row.white_blunder.unwrap_or(0);
+                    }
+                    Color::Black => {
+                        move_distribution.book += row.black_book.unwrap_or(0);
+                        move_distribution.best += row.black_best.unwrap_or(0);
+                        move_distribution.excellent += row.black_excellent.unwrap_or(0);
+                        move_distribution.good += row.black_good.unwrap_or(0);
+                        move_distribution.inaccuracy += row.black_inaccuracy.unwrap_or(0);
+                        move_distribution.mistake += row.black_mistake.unwrap_or(0);
+                        move_distribution.blunder += row.black_blunder.unwrap_or(0);
+                    }
+                }
+                if accuracy_trend.len() < 50 {
+                    accuracy_trend.push(AccuracyPoint {
+                        game_id: row.id,
+                        date: row.date.clone().unwrap_or_default(),
+                        accuracy: acc,
+                    });
+                }
+            }
+
+            if let (Some(eco), Some(name)) = (&row.eco, &row.opening) {
+                let entry = openings.entry((name.clone(), eco.clone())).or_default();
+                entry.games += 1;
+                if let Some(r) = result {
+                    entry.decided += 1;
+                    if r == UserResult::Win {
+                        entry.wins += 1;
+                    }
+                }
+                if let Some(acc) = user_acc {
+                    entry.acc_sum += acc as f64;
+                    entry.acc_count += 1;
+                }
+            }
+        }
+
+        accuracy_trend.reverse();
+
+        let mut top_openings: Vec<OpeningStat> = openings
+            .into_iter()
+            .map(|((name, eco), acc)| OpeningStat {
+                name,
+                eco,
+                games: acc.games,
+                winrate: calc_winrate(acc.wins, acc.decided),
+                avg_accuracy: if acc.acc_count == 0 {
+                    None
+                } else {
+                    Some((acc.acc_sum / acc.acc_count as f64) as f32)
+                },
+            })
+            .collect();
+        top_openings.sort_by(|a, b| {
+            b.games
+                .cmp(&a.games)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.eco.cmp(&b.eco))
+        });
+        top_openings.truncate(10);
+
+        Ok(DashboardStats {
+            has_user: true,
+            full_sync_complete,
+            total_games,
+            analyzed_games,
+            wins,
+            draws,
+            losses,
+            winrate_white: calc_winrate(wins_white, decided_white),
+            games_white,
+            winrate_black: calc_winrate(wins_black, decided_black),
+            games_black,
+            avg_accuracy: if analyzed_games == 0 {
+                None
+            } else {
+                Some((acc_sum / analyzed_games as f64) as f32)
+            },
+            accuracy_trend,
+            move_distribution,
+            top_openings,
+        })
     }
 
     pub fn get_review(&self, game_id: i64) -> Result<ReviewPayload, ServiceError> {
@@ -468,26 +740,37 @@ impl<'a> AppService<'a> {
     }
 }
 
+fn empty_summary(analysed_positions: u32) -> SummaryOutput {
+    SummaryOutput {
+        ply_count: None,
+        eco: None,
+        opening: None,
+        analysed_positions,
+        accuracy_white: None,
+        accuracy_black: None,
+        white_book: None,
+        white_best: None,
+        white_excellent: None,
+        white_good: None,
+        white_inaccuracy: None,
+        white_mistake: None,
+        white_blunder: None,
+        black_book: None,
+        black_best: None,
+        black_excellent: None,
+        black_good: None,
+        black_inaccuracy: None,
+        black_mistake: None,
+        black_blunder: None,
+    }
+}
+
 fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> SummaryOutput {
     let Ok(mut games) = parse_pgn(pgn) else {
-        return SummaryOutput {
-            ply_count: None,
-            eco: None,
-            opening: None,
-            analysed_positions: 0,
-            accuracy_white: None,
-            accuracy_black: None,
-        };
+        return empty_summary(0);
     };
     let Some(game) = games.drain(..).next() else {
-        return SummaryOutput {
-            ply_count: None,
-            eco: None,
-            opening: None,
-            analysed_positions: 0,
-            accuracy_white: None,
-            accuracy_black: None,
-        };
+        return empty_summary(0);
     };
     let ply_count = Some(game.moves.len() as u32);
     let opening = book.opening_of(&game);
@@ -498,51 +781,115 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
     let evals: Option<Vec<Analysis>> = evals_json.and_then(|j| serde_json::from_str(j).ok());
     let analysed_positions = evals.as_ref().map(|e| e.len() as u32).unwrap_or(0);
     let expected = game.moves.len() + 1;
-    let (accuracy_white, accuracy_black) = match evals.as_deref() {
-        Some(e) if e.len() == expected => match classify(&game, e, book) {
-            Ok(review) => (Some(review.accuracy_white), Some(review.accuracy_black)),
-            Err(_) => (None, None),
-        },
-        _ => (None, None),
-    };
-    SummaryOutput {
-        ply_count,
-        eco,
-        opening: opening_name,
-        analysed_positions,
-        accuracy_white,
-        accuracy_black,
+    let mut out = empty_summary(analysed_positions);
+    out.ply_count = ply_count;
+    out.eco = eco;
+    out.opening = opening_name;
+
+    if let Some(e) = evals.as_deref().filter(|e| e.len() == expected) {
+        if let Ok(review) = classify(&game, e, book) {
+            out.accuracy_white = Some(review.accuracy_white);
+            out.accuracy_black = Some(review.accuracy_black);
+            let mut wb = [0u32; 7];
+            let mut bb = [0u32; 7];
+            for (mv, ply) in game.moves.iter().zip(&review.plies) {
+                let idx = match ply.class {
+                    MoveClass::Book => 0,
+                    MoveClass::Best => 1,
+                    MoveClass::Excellent => 2,
+                    MoveClass::Good => 3,
+                    MoveClass::Inaccuracy => 4,
+                    MoveClass::Mistake => 5,
+                    MoveClass::Blunder => 6,
+                };
+                match mv.color {
+                    Color::White => wb[idx] += 1,
+                    Color::Black => bb[idx] += 1,
+                }
+            }
+            out.white_book = Some(wb[0]);
+            out.white_best = Some(wb[1]);
+            out.white_excellent = Some(wb[2]);
+            out.white_good = Some(wb[3]);
+            out.white_inaccuracy = Some(wb[4]);
+            out.white_mistake = Some(wb[5]);
+            out.white_blunder = Some(wb[6]);
+            out.black_book = Some(bb[0]);
+            out.black_best = Some(bb[1]);
+            out.black_excellent = Some(bb[2]);
+            out.black_good = Some(bb[3]);
+            out.black_inaccuracy = Some(bb[4]);
+            out.black_mistake = Some(bb[5]);
+            out.black_blunder = Some(bb[6]);
+        }
+    }
+    out
+}
+
+fn calc_winrate(wins: u32, decided: u32) -> Option<f32> {
+    if decided == 0 {
+        None
+    } else {
+        Some((wins as f64 / decided as f64 * 100.0) as f32)
+    }
+}
+
+fn civil_date_from_unix(ts: i64) -> String {
+    let days = ts.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}.{m:02}.{d:02}")
+}
+
+fn is_valid_civil_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'.'
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[7] == b'.'
+        && b[8..10].iter().all(u8::is_ascii_digit)
+}
+
+fn user_color_of(white: &str, black: &str, user_lower: &str) -> Option<Color> {
+    if user_lower.is_empty() {
+        None
+    } else if white.trim().to_lowercase() == user_lower {
+        Some(Color::White)
+    } else if black.trim().to_lowercase() == user_lower {
+        Some(Color::Black)
+    } else {
+        None
+    }
+}
+
+fn user_result_of(color: Color, result: &str) -> Option<UserResult> {
+    match result {
+        "1/2-1/2" => Some(UserResult::Draw),
+        "1-0" => Some(if color == Color::White {
+            UserResult::Win
+        } else {
+            UserResult::Loss
+        }),
+        "0-1" => Some(if color == Color::Black {
+            UserResult::Win
+        } else {
+            UserResult::Loss
+        }),
+        _ => None,
     }
 }
 
 fn game_row_from_summary(row: GameSummaryRow, user_lower: &str) -> GameRow {
-    let user_color = if user_lower.is_empty() {
-        None
-    } else if row.white.trim().to_lowercase() == user_lower {
-        Some(Color::White)
-    } else if row.black.trim().to_lowercase() == user_lower {
-        Some(Color::Black)
-    } else {
-        None
-    };
-
-    let user_result = match user_color {
-        None => None,
-        Some(color) => match row.result.as_str() {
-            "1/2-1/2" => Some(UserResult::Draw),
-            "1-0" => Some(if color == Color::White {
-                UserResult::Win
-            } else {
-                UserResult::Loss
-            }),
-            "0-1" => Some(if color == Color::Black {
-                UserResult::Win
-            } else {
-                UserResult::Loss
-            }),
-            _ => None,
-        },
-    };
+    let user_color = user_color_of(&row.white, &row.black, user_lower);
+    let user_result = user_color.and_then(|color| user_result_of(color, &row.result));
 
     let opening = match (row.eco, row.opening) {
         (Some(eco), Some(name)) => Some(Opening { eco, name }),

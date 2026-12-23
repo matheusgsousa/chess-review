@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { allowAnalyses, checkForAppUpdate, type AvailableUpdate } from "./api/tauri";
+import {
+  allowAnalyses,
+  checkForAppUpdate,
+  type AvailableUpdate,
+  type DashboardRange,
+} from "./api/tauri";
 import { AppShell } from "./components/layout/AppShell";
 import type { Page } from "./components/layout/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { AnalysisProvider } from "./lib/analysis";
 import { defaultGamesFilters, type GamesFilterState } from "./lib/games";
 import { SyncProvider, useSync } from "./lib/sync";
+import { DashboardScreen } from "./screens/DashboardScreen";
 import { GameListScreen } from "./screens/GameListScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
@@ -91,6 +97,7 @@ function AppContent({
   handleUpdatingChange,
 }: AppContentProps) {
   const sync = useSync();
+  const [dashboardRange, setDashboardRange] = useState<DashboardRange>("30d");
   const [filters, setFilters] = useState<GamesFilterState>(defaultGamesFilters);
   const [visibleCount, setVisibleCount] = useState(100);
   const scrollTopRef = useRef(0);
@@ -109,6 +116,18 @@ function AppContent({
         )
       }
     >
+      {page === "dashboard" && (
+        <DashboardScreen
+          range={dashboardRange}
+          onRangeChange={setDashboardRange}
+          onOpenGame={(id) => {
+            setReviewedId(id);
+            setPage("review");
+          }}
+          onOpenGames={() => setPage("games")}
+          onOpenSettings={() => setPage("settings")}
+        />
+      )}
       {page === "games" && (
         <GameListScreen
           filters={filters}

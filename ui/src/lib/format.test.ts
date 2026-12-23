@@ -7,6 +7,7 @@ import {
   formatDate,
   formatEval,
   formatEvalShort,
+  formatPercent,
   formatTimeControl,
   initialClockMs,
   whiteShare,
@@ -49,10 +50,13 @@ describe("avaliação", () => {
   });
 });
 
-it("precisão em pt-BR, com travessão quando não há", () => {
+it("precisão e porcentagem em pt-BR, com travessão quando não há", () => {
   expect(formatAccuracy(88.4)).toBe("88,4%");
   expect(formatAccuracy(100)).toBe("100,0%");
   expect(formatAccuracy(null)).toBe("—");
+  expect(formatPercent(54.2)).toBe("54,2%");
+  expect(formatPercent(0)).toBe("0,0%");
+  expect(formatPercent(null)).toBe("—");
 });
 
 it.each([

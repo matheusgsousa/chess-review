@@ -24,6 +24,20 @@ pub struct SummaryOutput {
     pub analysed_positions: u32,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
+    pub white_book: Option<u32>,
+    pub white_best: Option<u32>,
+    pub white_excellent: Option<u32>,
+    pub white_good: Option<u32>,
+    pub white_inaccuracy: Option<u32>,
+    pub white_mistake: Option<u32>,
+    pub white_blunder: Option<u32>,
+    pub black_book: Option<u32>,
+    pub black_best: Option<u32>,
+    pub black_excellent: Option<u32>,
+    pub black_good: Option<u32>,
+    pub black_inaccuracy: Option<u32>,
+    pub black_mistake: Option<u32>,
+    pub black_blunder: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +56,20 @@ pub struct GameSummaryRow {
     pub analysed_positions: u32,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
+    pub white_book: Option<u32>,
+    pub white_best: Option<u32>,
+    pub white_excellent: Option<u32>,
+    pub white_good: Option<u32>,
+    pub white_inaccuracy: Option<u32>,
+    pub white_mistake: Option<u32>,
+    pub white_blunder: Option<u32>,
+    pub black_book: Option<u32>,
+    pub black_best: Option<u32>,
+    pub black_excellent: Option<u32>,
+    pub black_good: Option<u32>,
+    pub black_inaccuracy: Option<u32>,
+    pub black_mistake: Option<u32>,
+    pub black_blunder: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -100,6 +128,20 @@ const MIGRATIONS: &[&str] = &[
          WHERE instr(pgn, '[FEN \"') > 0
            AND instr(pgn, '[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq ') = 0
     );",
+    "ALTER TABLE game_summaries ADD COLUMN white_book INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_best INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_excellent INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_good INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_inaccuracy INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_mistake INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_blunder INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_book INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_best INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_excellent INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_good INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_inaccuracy INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_mistake INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_blunder INTEGER;",
 ];
 
 impl Store {
@@ -179,8 +221,10 @@ impl Store {
 
         let mut insert = self.conn.prepare(
             "INSERT OR REPLACE INTO game_summaries
-                (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black,
+                 white_book, white_best, white_excellent, white_good, white_inaccuracy, white_mistake, white_blunder,
+                 black_book, black_best, black_excellent, black_good, black_inaccuracy, black_mistake, black_blunder)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         )?;
         for (game_id, pgn, evals_json) in &pending {
             let s = compute(pgn, evals_json.as_deref());
@@ -193,6 +237,20 @@ impl Store {
                 s.analysed_positions,
                 s.accuracy_white,
                 s.accuracy_black,
+                s.white_book,
+                s.white_best,
+                s.white_excellent,
+                s.white_good,
+                s.white_inaccuracy,
+                s.white_mistake,
+                s.white_blunder,
+                s.black_book,
+                s.black_best,
+                s.black_excellent,
+                s.black_good,
+                s.black_inaccuracy,
+                s.black_mistake,
+                s.black_blunder,
             ])?;
         }
         Ok(pending.len())
@@ -252,7 +310,9 @@ impl Store {
     pub fn list_game_summaries(&self) -> Result<Vec<GameSummaryRow>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.time_control,
-                    s.ply_count, s.eco, s.opening, COALESCE(s.analysed_positions, 0), s.accuracy_white, s.accuracy_black
+                    s.ply_count, s.eco, s.opening, COALESCE(s.analysed_positions, 0), s.accuracy_white, s.accuracy_black,
+                    s.white_book, s.white_best, s.white_excellent, s.white_good, s.white_inaccuracy, s.white_mistake, s.white_blunder,
+                    s.black_book, s.black_best, s.black_excellent, s.black_good, s.black_inaccuracy, s.black_mistake, s.black_blunder
                FROM games g
                LEFT JOIN game_summaries s ON s.game_id = g.id
               ORDER BY CASE WHEN g.date GLOB '[0-9][0-9][0-9][0-9]*' THEN 0 ELSE 1 END, g.date DESC, g.id DESC",
@@ -273,6 +333,20 @@ impl Store {
                 analysed_positions: r.get(11)?,
                 accuracy_white: r.get(12)?,
                 accuracy_black: r.get(13)?,
+                white_book: r.get(14)?,
+                white_best: r.get(15)?,
+                white_excellent: r.get(16)?,
+                white_good: r.get(17)?,
+                white_inaccuracy: r.get(18)?,
+                white_mistake: r.get(19)?,
+                white_blunder: r.get(20)?,
+                black_book: r.get(21)?,
+                black_best: r.get(22)?,
+                black_excellent: r.get(23)?,
+                black_good: r.get(24)?,
+                black_inaccuracy: r.get(25)?,
+                black_mistake: r.get(26)?,
+                black_blunder: r.get(27)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -4,7 +4,7 @@ Conferido por [`crates/core/tests/banco_de_dados.rs`](../crates/core/tests/banco
 
 ## Convenções
 
-- Banco SQLite local (`chess-review.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `2`).
+- Banco SQLite local (`chess-review.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `3`).
 - Datas de partidas (`games.date`) em texto `AAAA.MM.DD` (como no PGN); instantes de sincronização (`sync_months.synced_at`) em segundos Unix (UTC).
 - Avaliações e configurações não têm exclusão lógica; exclusão de uma partida remove em cascata sua linha em `analyses` e `game_summaries`.
 
@@ -63,8 +63,8 @@ Avaliações do Stockfish por posição de uma partida (em JSON).
 ### `game_summaries`
 Cache derivado com resumo de lances, abertura e precisão de cada partida para listagem rápida. Pode ser apagada sem perda de dados.
 
-- **Quem grava:** `AppService::list_games` (em blocos de até 500 partidas sem resumo ou com `version` diferente de `SUMMARY_VERSION`). Apagada pelos gatilhos de `analyses`.
-- **Quem lê:** `AppService::list_games`.
+- **Quem grava:** `AppService::list_games` e `AppService::get_dashboard_stats` (via `ensure_summaries`, em blocos de até 500 partidas sem resumo ou com `version` diferente de `SUMMARY_VERSION`). Apagada pelos gatilhos de `analyses`.
+- **Quem lê:** `AppService::list_games` e `AppService::get_dashboard_stats`.
 - **Regras:** chave estrangeira `game_id -> games(id)` com `ON DELETE CASCADE`; `eco` e `opening` são nulos juntos; `accuracy_white` e `accuracy_black` são nulos juntos enquanto a análise não está completa.
 
 | Coluna | Tipo | Nulo | Para que serve |
@@ -77,6 +77,20 @@ Cache derivado com resumo de lances, abertura e precisão de cada partida para l
 | `analysed_positions` | `integer` | não | Quantidade de posições já avaliadas em `analyses`. |
 | `accuracy_white` | `real` | sim | Precisão das brancas (0 a 100), preenchida apenas quando a análise está completa. |
 | `accuracy_black` | `real` | sim | Precisão das pretas (0 a 100), preenchida apenas quando a análise está completa. |
+| `white_book` | `integer` | sim | Lances de livro das brancas quando a análise está completa. |
+| `white_best` | `integer` | sim | Melhores lances das brancas quando a análise está completa. |
+| `white_excellent` | `integer` | sim | Lances excelentes das brancas quando a análise está completa. |
+| `white_good` | `integer` | sim | Bons lances das brancas quando a análise está completa. |
+| `white_inaccuracy` | `integer` | sim | Imprecisões das brancas quando a análise está completa. |
+| `white_mistake` | `integer` | sim | Erros das brancas quando a análise está completa. |
+| `white_blunder` | `integer` | sim | Capivaras das brancas quando a análise está completa. |
+| `black_book` | `integer` | sim | Lances de livro das pretas quando a análise está completa. |
+| `black_best` | `integer` | sim | Melhores lances das pretas quando a análise está completa. |
+| `black_excellent` | `integer` | sim | Lances excelentes das pretas quando a análise está completa. |
+| `black_good` | `integer` | sim | Bons lances das pretas quando a análise está completa. |
+| `black_inaccuracy` | `integer` | sim | Imprecisões das pretas quando a análise está completa. |
+| `black_mistake` | `integer` | sim | Erros das pretas quando a análise está completa. |
+| `black_blunder` | `integer` | sim | Capivaras das pretas quando a análise está completa. |
 
 ### `sync_months`
 Registro de meses fechados já sincronizados integralmente para cada usuário do chess.com.
@@ -94,11 +108,11 @@ Registro de meses fechados já sincronizados integralmente para cada usuário do
 ### `settings`
 Preferências locais da aplicação em pares chave-valor.
 
-- **Quem grava:** `Store::set_setting` (via `AppService::save_settings`) e `Store::merge_from`.
-- **Quem lê:** `Store::get_setting` (via `AppService::get_settings`).
+- **Quem grava:** `Store::set_setting` (via `AppService::save_settings` e `AppService::sync_games`) e `Store::merge_from`.
+- **Quem lê:** `Store::get_setting` (via `AppService::get_settings` e `AppService::get_dashboard_stats`).
 - **Regras:** `key` é chave primária.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
-| `key` | `text` | sim | Nome da configuração (`stockfish_path`, `depth`, `threads`, `hash_mb`, `chesscom_user`, `analysis_pace`). (No SQLite, `TEXT PRIMARY KEY` sem `NOT NULL` aceita `NULL`.) |
+| `key` | `text` | sim | Nome da configuração (`stockfish_path`, `depth`, `threads`, `hash_mb`, `chesscom_user`, `analysis_pace`, `full_sync_user`). (No SQLite, `TEXT PRIMARY KEY` sem `NOT NULL` aceita `NULL`.) |
 | `value` | `text` | não | Valor serializado em texto. |

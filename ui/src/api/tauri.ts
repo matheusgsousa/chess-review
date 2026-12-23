@@ -85,6 +85,50 @@ export interface ImportReport {
 
 export type SyncRange = "recent" | "full";
 
+export type DashboardRange = "30d" | "90d" | "all";
+
+export interface AccuracyPoint {
+  game_id: number;
+  date: string;
+  accuracy: number;
+}
+
+export interface MoveCounts {
+  book: number;
+  best: number;
+  excellent: number;
+  good: number;
+  inaccuracy: number;
+  mistake: number;
+  blunder: number;
+}
+
+export interface OpeningStat {
+  name: string;
+  eco: string;
+  games: number;
+  winrate: number | null;
+  avg_accuracy: number | null;
+}
+
+export interface DashboardStats {
+  has_user: boolean;
+  full_sync_complete: boolean;
+  total_games: number;
+  analyzed_games: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  winrate_white: number | null;
+  games_white: number;
+  winrate_black: number | null;
+  games_black: number;
+  avg_accuracy: number | null;
+  accuracy_trend: AccuracyPoint[];
+  move_distribution: MoveCounts;
+  top_openings: OpeningStat[];
+}
+
 export interface SyncProgress {
   month: string;
   done: number;
@@ -220,6 +264,10 @@ export function importPgnFile(path: string): Promise<ImportReport> {
 
 export function listGames(): Promise<GameRow[]> {
   return invoke<GameRow[]>("list_games");
+}
+
+export function getDashboardStats(range: DashboardRange): Promise<DashboardStats> {
+  return invoke<DashboardStats>("get_dashboard_stats", { range });
 }
 
 export function getReview(gameId: number): Promise<ReviewPayload> {

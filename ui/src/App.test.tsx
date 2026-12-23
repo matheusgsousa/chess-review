@@ -116,18 +116,96 @@ describe("App", () => {
       vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
     });
 
-    it("abre em Partidas e leva às três telas, sem Dashboard", async () => {
+    it("abre em Partidas e leva às quatro telas", async () => {
       const user = userEvent.setup();
+      vi.mocked(tauriApi.getDashboardStats).mockResolvedValue({
+        has_user: false,
+        full_sync_complete: false,
+        total_games: 0,
+        analyzed_games: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        winrate_white: null,
+        games_white: 0,
+        winrate_black: null,
+        games_black: 0,
+        avg_accuracy: null,
+        accuracy_trend: [],
+        move_distribution: {
+          book: 0,
+          best: 0,
+          excellent: 0,
+          good: 0,
+          inaccuracy: 0,
+          mistake: 0,
+          blunder: 0,
+        },
+        top_openings: [],
+      });
       render(<App />);
 
       expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
-      expect(within(nav()).getAllByRole("button")).toHaveLength(3);
+      expect(within(nav()).getAllByRole("button")).toHaveLength(4);
       expect(item("Partidas")).toHaveAttribute("aria-current", "page");
+
+      await user.click(item("Dashboard"));
+      expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      expect(item("Dashboard")).toHaveAttribute("aria-current", "page");
+      expect(tauriApi.getDashboardStats).toHaveBeenCalledWith("30d");
 
       await user.click(item("Configurações"));
       expect(await screen.findByRole("heading", { name: "Configurações" })).toBeInTheDocument();
       expect(item("Configurações")).toHaveAttribute("aria-current", "page");
       expect(item("Partidas")).not.toHaveAttribute("aria-current");
+    });
+
+    it("Dashboard inicia em 30d, troca para 90d/all e preserva o período ao voltar", async () => {
+      const user = userEvent.setup();
+      vi.mocked(tauriApi.getDashboardStats).mockResolvedValue({
+        has_user: true,
+        full_sync_complete: true,
+        total_games: 2,
+        analyzed_games: 0,
+        wins: 1,
+        draws: 0,
+        losses: 1,
+        winrate_white: 100,
+        games_white: 1,
+        winrate_black: 0,
+        games_black: 1,
+        avg_accuracy: null,
+        accuracy_trend: [],
+        move_distribution: {
+          book: 0,
+          best: 0,
+          excellent: 0,
+          good: 0,
+          inaccuracy: 0,
+          mistake: 0,
+          blunder: 0,
+        },
+        top_openings: [],
+      });
+      render(<App />);
+
+      await user.click(item("Dashboard"));
+      expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      expect(tauriApi.getDashboardStats).toHaveBeenLastCalledWith("30d");
+
+      await user.click(screen.getByRole("button", { name: "90 dias" }));
+      await waitFor(() => expect(tauriApi.getDashboardStats).toHaveBeenLastCalledWith("90d"));
+
+      await user.click(screen.getByRole("button", { name: "Tudo" }));
+      await waitFor(() => expect(tauriApi.getDashboardStats).toHaveBeenLastCalledWith("all"));
+
+      await user.click(item("Partidas"));
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+
+      await user.click(item("Dashboard"));
+      expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Tudo" })).toHaveAttribute("aria-pressed", "true");
+      expect(tauriApi.getDashboardStats).toHaveBeenLastCalledWith("all");
     });
 
     it("sem partida revisada, a Revisão leva de volta a Partidas", async () => {
