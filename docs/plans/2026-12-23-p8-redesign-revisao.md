@@ -17,7 +17,7 @@
 
 1. [x] **Avaliação das brancas:** `PositionEval`, `initial_eval` e `eval_after`. Casos: cp após lance de cada lado, mate em N, mate no tabuleiro para os dois vencedores, afogamento e análise parcial. Teste: `crates/core/tests/service.rs`.
 2. [x] **Melhor lance em SAN:** `best_san` com roque, promoção, xeque e `best_uci` vazio. Teste: `service.rs`.
-3. [ ] **Abertura:** `OpeningBook::opening_of` e `opening` no payload; `contains_fen` inalterado. Testes: `crates/core/tests/book.rs` (novo) e `service.rs`.
+3. [x] **Abertura:** `OpeningBook::opening_of` e `opening` no payload; `contains_fen` inalterado. Testes: `crates/core/tests/book.rs` (novo) e `service.rs`.
 4. [ ] **Usuário e PGN:** `user_color` e `pgn`; partida analisada antes da P8 lida sem motor. Teste: `service.rs`.
 
 ### UI

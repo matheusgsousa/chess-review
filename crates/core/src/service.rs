@@ -1,6 +1,6 @@
 //! Camada de aplicação (`AppService`): orquestra persistência, sincronização, análise e revisão.
 
-use crate::book::OpeningBook;
+use crate::book::{Opening, OpeningBook};
 use crate::chesscom::{sync_recent, ChessComSource, SyncError};
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
@@ -105,6 +105,8 @@ pub struct ReviewPayload {
     pub date: Option<String>,
     pub link: Option<String>,
     pub time_control: Option<String>,
+    /// `None` se a partida não chega ao fim de nenhuma linha conhecida.
+    pub opening: Option<Opening>,
     pub analysed: bool,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
@@ -348,6 +350,7 @@ impl<'a> AppService<'a> {
             date: game.headers.date.clone(),
             link: game.headers.link.clone(),
             time_control: game.headers.time_control.clone(),
+            opening: self.book.opening_of(game),
             analysed,
             accuracy_white,
             accuracy_black,

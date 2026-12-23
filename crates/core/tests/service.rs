@@ -516,3 +516,19 @@ fn o_melhor_lance_vem_em_notacao_de_xadrez() {
     assert_eq!(best_san("1. e4 *", 0, "e2e5"), None);
     assert_eq!(best_san("1. e4 *", 0, "lixo"), None);
 }
+
+#[test]
+fn a_revisao_traz_a_abertura_mesmo_sem_analise() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    let review = svc.get_review(id).unwrap();
+    assert!(!review.analysed);
+    assert_eq!(
+        serde_json::to_value(&review).unwrap()["opening"],
+        serde_json::json!({"eco": "C60", "name": "Ruy Lopez"})
+    );
+}

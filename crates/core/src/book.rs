@@ -1,10 +1,18 @@
 //! Livro de aberturas: conjunto de posições (EPD) alcançadas por linhas ECO conhecidas.
 
-use crate::pgn::{parse_pgn, PgnError};
-use std::collections::HashSet;
+use crate::pgn::{parse_pgn, Game, PgnError};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Opening {
+    pub eco: String,
+    pub name: String,
+}
 
 pub struct OpeningBook {
     positions: HashSet<String>,
+    /// Posições que encerram uma linha, com o nome dela.
+    openings: HashMap<String, Opening>,
 }
 
 /// Chave da posição: os 4 primeiros campos da FEN (sem contadores de lances).
@@ -16,6 +24,7 @@ impl OpeningBook {
     pub fn empty() -> Self {
         Self {
             positions: HashSet::new(),
+            openings: HashMap::new(),
         }
     }
 
@@ -28,10 +37,22 @@ impl OpeningBook {
 
     fn add_tsv(&mut self, tsv: &str) -> Result<(), PgnError> {
         for line in tsv.lines().skip(1) {
-            let Some(pgn) = line.split('\t').nth(2) else {
+            let mut columns = line.split('\t');
+            let (Some(eco), Some(name), Some(pgn)) =
+                (columns.next(), columns.next(), columns.next())
+            else {
                 continue;
             };
             for game in parse_pgn(pgn)? {
+                if let Some(last) = game.moves.last() {
+                    self.openings.insert(
+                        epd_key(&last.fen_after),
+                        Opening {
+                            eco: eco.to_string(),
+                            name: name.to_string(),
+                        },
+                    );
+                }
                 for ply in game.moves {
                     self.positions.insert(epd_key(&ply.fen_after));
                 }
@@ -57,5 +78,14 @@ impl OpeningBook {
 
     pub fn contains_fen(&self, fen: &str) -> bool {
         self.positions.contains(&epd_key(fen))
+    }
+
+    /// Abertura mais específica alcançada: a última posição da partida que encerra uma linha.
+    pub fn opening_of(&self, game: &Game) -> Option<Opening> {
+        game.moves
+            .iter()
+            .rev()
+            .find_map(|ply| self.openings.get(&epd_key(&ply.fen_after)))
+            .cloned()
     }
 }
