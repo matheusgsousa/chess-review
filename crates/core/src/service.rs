@@ -101,6 +101,8 @@ pub struct ReviewPayload {
     pub black: String,
     pub white_elo: Option<u32>,
     pub black_elo: Option<u32>,
+    /// Cor do usuário configurado; `None` sem usuário ou se ele não jogou a partida.
+    pub user_color: Option<Color>,
     pub result: String,
     pub date: Option<String>,
     pub link: Option<String>,
@@ -113,6 +115,8 @@ pub struct ReviewPayload {
     /// Avaliação da posição inicial; `None` se a partida não foi analisada.
     pub initial_eval: Option<PositionEval>,
     pub plies: Vec<PlyData>,
+    /// PGN salvo, sem alteração.
+    pub pgn: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -235,13 +239,13 @@ impl<'a> AppService<'a> {
     }
 
     pub fn get_review(&self, game_id: i64) -> Result<ReviewPayload, ServiceError> {
-        let game = self.load_game(game_id)?;
+        let (game, pgn) = self.load_game(game_id)?;
         let expected = game.moves.len() + 1;
         let evals = self
             .store
             .get_analysis(game_id)?
             .filter(|e| e.len() == expected);
-        self.build_review_payload(game_id, &game, evals.as_deref())
+        self.build_review_payload(game_id, &game, pgn, evals.as_deref())
     }
 
     pub fn analyse_game(
@@ -251,14 +255,14 @@ impl<'a> AppService<'a> {
         cancel: Arc<AtomicBool>,
         mut on_progress: impl FnMut(usize, usize),
     ) -> Result<ReviewPayload, ServiceError> {
-        let game = self.load_game(game_id)?;
+        let (game, pgn) = self.load_game(game_id)?;
         let fens = collect_fens(&game);
         let total = fens.len();
 
         let existing = self.store.get_analysis(game_id)?;
         if let Some(ref evals) = existing {
             if evals.len() == total {
-                return self.build_review_payload(game_id, &game, Some(evals));
+                return self.build_review_payload(game_id, &game, pgn, Some(evals));
             }
         }
 
@@ -279,10 +283,11 @@ impl<'a> AppService<'a> {
         }
 
         self.store.save_analysis(game_id, &evals)?;
-        self.build_review_payload(game_id, &game, Some(&evals))
+        self.build_review_payload(game_id, &game, pgn, Some(&evals))
     }
 
-    fn load_game(&self, game_id: i64) -> Result<Game, ServiceError> {
+    /// Partida e o PGN de onde ela saiu.
+    fn load_game(&self, game_id: i64) -> Result<(Game, String), ServiceError> {
         let pgn = self
             .store
             .game_pgn(game_id)?
@@ -291,13 +296,14 @@ impl<'a> AppService<'a> {
         if games.is_empty() {
             return Err(ServiceError::NotFound(game_id));
         }
-        Ok(games.remove(0))
+        Ok((games.remove(0), pgn))
     }
 
     fn build_review_payload(
         &self,
         game_id: i64,
         game: &Game,
+        pgn: String,
         evals: Option<&[Analysis]>,
     ) -> Result<ReviewPayload, ServiceError> {
         let review = evals.map(|e| classify(game, e, self.book)).transpose()?;
@@ -346,6 +352,7 @@ impl<'a> AppService<'a> {
             black: game.headers.black.clone(),
             white_elo: game.headers.white_elo,
             black_elo: game.headers.black_elo,
+            user_color: self.user_color(game)?,
             result: game.headers.result.clone(),
             date: game.headers.date.clone(),
             link: game.headers.link.clone(),
@@ -356,6 +363,19 @@ impl<'a> AppService<'a> {
             accuracy_black,
             initial_eval: position_evals[0],
             plies,
+            pgn,
+        })
+    }
+
+    fn user_color(&self, game: &Game) -> Result<Option<Color>, ServiceError> {
+        let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
+        let is_user = |name: &str| !user.is_empty() && name.trim().to_lowercase() == user;
+        Ok(if is_user(&game.headers.white) {
+            Some(Color::White)
+        } else if is_user(&game.headers.black) {
+            Some(Color::Black)
+        } else {
+            None
         })
     }
 }

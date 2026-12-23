@@ -532,3 +532,96 @@ fn a_revisao_traz_a_abertura_mesmo_sem_analise() {
         serde_json::json!({"eco": "C60", "name": "Ruy Lopez"})
     );
 }
+
+#[test]
+fn a_revisao_diz_qual_e_a_cor_do_usuario() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    // Nunca configurado.
+    assert_eq!(svc.get_review(id).unwrap().user_color, None);
+    for (user, expected) in [
+        ("JogadorA", Some(Color::White)),
+        ("  jogadora ", Some(Color::White)),
+        ("ADVERSARIO", Some(Color::Black)),
+        ("OutraPessoa", None),
+        ("", None),
+    ] {
+        svc.save_settings(&Settings {
+            chesscom_user: user.to_string(),
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(svc.get_review(id).unwrap().user_color, expected, "{user:?}");
+    }
+}
+
+#[test]
+fn sem_usuario_uma_partida_sem_nomes_nao_e_do_usuario() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn("1. e4 e5 *").unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    assert_eq!(svc.get_review(id).unwrap().user_color, None);
+}
+
+#[test]
+fn a_revisao_devolve_o_pgn_salvo_sem_alteracao() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+
+    let pgn = svc.get_review(id).unwrap().pgn;
+    assert_eq!(Some(&pgn), store.game_pgn(id).unwrap().as_ref());
+    assert!(pgn.contains("[Link \"https://www.chess.com/game/live/123456\"]"));
+    assert!(pgn.contains("1. e4 e5 2. Nf3 Nc6 3. Bb5 1-0"));
+}
+
+/// Avaliações no formato gravado pela `0.2.x`: a revisão nova não pode exigir reanálise.
+#[test]
+fn partida_analisada_antes_da_p8_abre_completa_sem_motor() {
+    let saved = r#"[
+        {"score":{"Cp":30},"best_uci":"g1f3","pv":["g1f3"],"depth":18},
+        {"score":{"Cp":-28},"best_uci":"e7e5","pv":["e7e5"],"depth":18},
+        {"score":{"Cp":31},"best_uci":"g1f3","pv":["g1f3"],"depth":18},
+        {"score":{"Cp":-29},"best_uci":"b8c6","pv":["b8c6"],"depth":18},
+        {"score":{"Cp":33},"best_uci":"f1b5","pv":["f1b5"],"depth":18},
+        {"score":{"Cp":-30},"best_uci":"a7a6","pv":["a7a6"],"depth":18}
+    ]"#;
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn(SAMPLE_PGN).unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let evals: Vec<Analysis> = serde_json::from_str(saved).unwrap();
+    store.save_analysis(id, &evals).unwrap();
+
+    let review = svc.get_review(id).unwrap();
+    assert!(review.analysed);
+    assert!(review.accuracy_white.is_some() && review.accuracy_black.is_some());
+    assert_eq!(review.opening.as_ref().unwrap().name, "Ruy Lopez");
+    assert_eq!(review.initial_eval, Some(PositionEval::Cp { cp: 30 }));
+    assert_eq!(
+        review.plies[0].eval_after,
+        Some(PositionEval::Cp { cp: 28 })
+    );
+    assert_eq!(review.plies[0].best_san.as_deref(), Some("Nf3"));
+    assert_eq!(
+        review.plies[4].eval_after,
+        Some(PositionEval::Cp { cp: 30 })
+    );
+
+    let mut engine = FakeEngine::ok();
+    let again = svc
+        .analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {})
+        .unwrap();
+    assert_eq!(engine.calls, 0);
+    assert_eq!(again, review);
+}
