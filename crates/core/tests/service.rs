@@ -1,5 +1,5 @@
 use chess_review_core::book::OpeningBook;
-use chess_review_core::chesscom::{ChessComSource, RemoteGame, SyncError};
+use chess_review_core::chesscom::{ChessComSource, Month, RemoteGame, SyncError, SyncRange};
 use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
 use chess_review_core::pgn::Color;
 use chess_review_core::service::{
@@ -28,10 +28,17 @@ struct FakeSource {
 }
 
 impl ChessComSource for FakeSource {
-    fn games(&self, _user: &str, year: u16, month: u8) -> Result<Vec<RemoteGame>, SyncError> {
+    fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+        Ok(vec![Month {
+            year: 2026,
+            month: 12,
+        }])
+    }
+
+    fn games(&self, _user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
         match &self.games {
             Ok(list) => {
-                if (year, month) == (2026, 12) {
+                if (month.year, month.month) == (2026, 12) {
                     Ok(list.clone())
                 } else {
                     Ok(Vec::new())
@@ -154,9 +161,15 @@ fn import_pgn_sync_games_and_list_games() {
             url: "https://www.chess.com/game/live/999999".to_string(),
             pgn: SAMPLE_PGN.replace("123456", "999999"),
             end_time: 1700000000,
+            rules: "chess".to_string(),
         }]),
     };
-    let synced = svc.sync_games(&ok_src, (2026, 12)).unwrap();
+    let cancel = AtomicBool::new(false);
+    // 2026-12-20T12:00:00Z = 1797768000
+    let now = 1_797_768_000;
+    let synced = svc
+        .sync_games(&ok_src, SyncRange::Recent, now, &cancel, |_| {})
+        .unwrap();
     assert_eq!(synced.new_games, 1);
     assert_eq!(svc.list_games().unwrap().len(), 2);
 
@@ -164,7 +177,7 @@ fn import_pgn_sync_games_and_list_games() {
         games: Err("sem conexão".to_string()),
     };
     assert!(matches!(
-        svc.sync_games(&err_src, (2026, 12)),
+        svc.sync_games(&err_src, SyncRange::Recent, now, &cancel, |_| {}),
         Err(ServiceError::Sync(_))
     ));
 }
@@ -172,7 +185,11 @@ fn import_pgn_sync_games_and_list_games() {
 struct UnreachableSource;
 
 impl ChessComSource for UnreachableSource {
-    fn games(&self, user: &str, _: u16, _: u8) -> Result<Vec<RemoteGame>, SyncError> {
+    fn months(&self, user: &str) -> Result<Vec<Month>, SyncError> {
+        panic!("a rede não deve ser consultada sem usuário (recebido: {user:?})");
+    }
+
+    fn games(&self, user: &str, _: Month) -> Result<Vec<RemoteGame>, SyncError> {
         panic!("a rede não deve ser consultada sem usuário (recebido: {user:?})");
     }
 }
@@ -182,9 +199,16 @@ fn sync_without_user_asks_for_it_without_touching_the_network() {
     let store = Store::open_in_memory().unwrap();
     let book = OpeningBook::empty();
     let svc = AppService::new(&store, &book);
+    let cancel = AtomicBool::new(false);
 
     let err = svc
-        .sync_games(&UnreachableSource, (2026, 12))
+        .sync_games(
+            &UnreachableSource,
+            SyncRange::Recent,
+            1_797_768_000,
+            &cancel,
+            |_| {},
+        )
         .unwrap_err()
         .to_string();
     assert!(err.contains("usuário do chess.com"), "{err}");

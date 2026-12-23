@@ -1,7 +1,9 @@
 //! Camada de aplicação (`AppService`): orquestra persistência, sincronização, análise e revisão.
 
 use crate::book::{Opening, OpeningBook};
-use crate::chesscom::{sync_recent, ChessComSource, SyncError};
+use crate::chesscom::{
+    sync_with_source, ChessComSource, SyncError, SyncOutcome, SyncProgress, SyncRange, SyncReport,
+};
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
@@ -258,21 +260,31 @@ impl<'a> AppService<'a> {
         Ok(())
     }
 
+    /// `now`: segundos Unix. Decide a janela de 90 dias e quais meses estão fechados.
     pub fn sync_games(
         &self,
         source: &dyn ChessComSource,
-        today: (u16, u8),
-    ) -> Result<ImportReport, ServiceError> {
+        range: SyncRange,
+        now: i64,
+        cancel: &AtomicBool,
+        on_progress: impl FnMut(SyncProgress),
+    ) -> Result<SyncReport, ServiceError> {
         let settings = self.get_settings()?;
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        Ok(sync_recent(
+        match sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
-            today,
-        )?)
+            range,
+            now,
+            cancel,
+            on_progress,
+        )? {
+            SyncOutcome::Completed(report) => Ok(report),
+            SyncOutcome::CancelledBeforeFirstMonth => Err(ServiceError::Cancelled),
+        }
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {

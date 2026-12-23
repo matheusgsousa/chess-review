@@ -1,6 +1,6 @@
 use chess_review_core::analyses::AnalysisRegistry;
 use chess_review_core::book::OpeningBook;
-use chess_review_core::chesscom::HttpSource;
+use chess_review_core::chesscom::{HttpSource, SyncRange, SyncReport};
 use chess_review_core::data_dir::prepare_db;
 use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
 use chess_review_core::service::{AppService, GameRow, ReviewPayload, Settings};
@@ -93,21 +93,11 @@ fn resolve_with_source(app: &AppHandle, configured: &str) -> (Option<PathBuf>, S
     }
 }
 
-fn current_year_month() -> (u16, u8) {
-    let secs = SystemTime::now()
+fn current_unix_secs() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
-    let days = secs.div_euclid(86_400) + 719_468;
-    let era = days.div_euclid(146_097);
-    let doe = days.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year as u16, m as u8)
+        .as_secs() as i64
 }
 
 fn open_store(path: &Path) -> Result<Store, String> {
@@ -115,15 +105,17 @@ fn open_store(path: &Path) -> Result<Store, String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn sync_games(state: State<'_, AppState>) -> Result<ImportReport, String> {
+async fn sync_games(state: State<'_, AppState>) -> Result<SyncReport, String> {
     let db_path = state.db_path.clone();
-    let today = current_year_month();
+    let now = current_unix_secs();
     tauri::async_runtime::spawn_blocking(move || {
         let store = open_store(&db_path)?;
         let book = OpeningBook::empty();
         let svc = AppService::new(&store, &book);
         let source = HttpSource::new("chess-review-desktop");
-        svc.sync_games(&source, today).map_err(|e| e.to_string())
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        svc.sync_games(&source, SyncRange::Recent, now, &cancel, |_| {})
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("erro interno ao sincronizar: {e}"))?

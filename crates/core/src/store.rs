@@ -3,6 +3,7 @@
 use crate::engine::Analysis;
 use crate::pgn::{read_games, PgnError};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -301,6 +302,73 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn synced_months(&self, username: &str) -> Result<HashSet<String>, StoreError> {
+        let user = username.trim().to_lowercase();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT month FROM sync_months WHERE username = ?1")?;
+        let rows = stmt
+            .query_map([user], |r| r.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Grava todas as partidas de um mês (e, se fechado, marca em `sync_months`) em uma transação `IMMEDIATE`.
+    pub fn save_month_games(
+        &self,
+        username: &str,
+        month: &str,
+        closed_synced_at: Option<i64>,
+        games: &[(String, crate::pgn::Headers, String)],
+    ) -> Result<usize, StoreError> {
+        let user = username.trim().to_lowercase();
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<usize, StoreError> {
+            let mut new_games = 0usize;
+            {
+                let mut stmt = self.conn.prepare(
+                    "INSERT OR IGNORE INTO games
+                        (key, white, black, white_elo, black_elo, result, date, link, time_control, pgn)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                )?;
+                for (key, h, pgn) in games {
+                    let n = stmt.execute(params![
+                        key,
+                        h.white,
+                        h.black,
+                        h.white_elo,
+                        h.black_elo,
+                        h.result,
+                        h.date,
+                        h.link,
+                        h.time_control,
+                        pgn
+                    ])?;
+                    if n > 0 {
+                        new_games += 1;
+                    }
+                }
+            }
+            if let Some(synced_at) = closed_synced_at {
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO sync_months (username, month, synced_at) VALUES (?1, ?2, ?3)",
+                    params![user, month, synced_at],
+                )?;
+            }
+            Ok(new_games)
+        })();
+        match res {
+            Ok(n) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(n)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
 }
 
 /// Importa um texto PGN (uma ou várias partidas), pulando variantes e PGNs ilegíveis.
@@ -344,7 +412,7 @@ pub fn import_pgn(store: &Store, text: &str) -> Result<ImportReport, StoreError>
     Ok(report)
 }
 
-fn fnv1a(s: &str) -> u64 {
+pub(crate) fn fnv1a(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     })

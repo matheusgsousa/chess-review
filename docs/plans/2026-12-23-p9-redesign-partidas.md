@@ -26,7 +26,7 @@
 2. [x] **Falha do motor salva:** `analyse_game` grava em qualquer saída. Teste: `tests/service.rs`.
 3. [x] **Migration 2, `docs/banco-de-dados.md` e `tests/banco_de_dados.rs`**, no mesmo commit. Ver o teste do documento falhar uma vez. Casos: banco vazio, banco da `0.3.0` com dados, análise com `[FEN]` apagada, gatilhos. Testes: `tests/store.rs`, `tests/banco_de_dados.rs`.
 4. [x] **Lista:** `GameRow` novo, cálculo dos resumos, resultado do usuário e `AnalysisStatus`. `list_games` fora da thread principal. A tela atual passa a ler `analysis`, sem mudar o visual. Testes: `tests/service.rs`, `GameListScreen.test.tsx`.
-5. [ ] **Sincronização no core:** `Month`, `months`, janela de 90 dias, histórico, mês fechado, transação por mês, puladas, interrupção, espera do 429 e cancelamento. Teste: `tests/chesscom.rs`.
+5. [x] **Sincronização no core:** `Month`, `months`, janela de 90 dias, histórico, mês fechado, transação por mês, puladas, interrupção, espera do 429 e cancelamento. Teste: `tests/chesscom.rs`.
 6. [ ] **`HttpSource`:** status, `Retry-After`, tempo máximo e corpo de até 64 MB, contra um servidor local. Comandos `sync_games { range }` e `cancel_sync`, evento `sync-progress`. Teste: `tests/chesscom.rs`.
 
 ### UI
