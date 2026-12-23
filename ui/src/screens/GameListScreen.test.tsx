@@ -41,6 +41,14 @@ const sampleGames: tauriApi.GameRow[] = [
   },
 ];
 
+function row(overrides: Partial<tauriApi.GameRow> & { id: number }): tauriApi.GameRow {
+  return {
+    ...sampleGames[0],
+    black: `Oponente${overrides.id}`,
+    ...overrides,
+  };
+}
+
 function importReport(new_games: number, total_games: number): tauriApi.ImportReport {
   return { new_games, total_games, skipped_variants: 0, skipped_unreadable: 0 };
 }
@@ -347,5 +355,156 @@ describe("GameListScreen", () => {
       });
     });
     await waitFor(() => expect(tauriApi.listGames).toHaveBeenCalledTimes(callsBefore + 1));
+  });
+
+  it("mostra textos explícitos na coluna Status e botão de cancelar na fila e em execução", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 0));
+    let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void = () => {};
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
+    vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      row({ id: 1, analysis: { status: "complete", accuracy_white: 90, accuracy_black: 85 } }),
+      row({ id: 2, ply_count: 69, analysis: { status: "partial", done: 12, total: 70 } }),
+      row({ id: 3, analysis: { status: "none" } }),
+      row({ id: 4, ply_count: 0, analysis: { status: "none" } }),
+      row({ id: 5, ply_count: null, analysis: { status: "unsupported" } }),
+    ]);
+
+    renderScreen();
+
+    const table = await screen.findByRole("table");
+    expect(table).toHaveTextContent("Analisada");
+    expect(table).toHaveTextContent("Parcial, 12 de 70");
+    expect(screen.getByRole("button", { name: "Continuar" })).toBeInTheDocument();
+    expect(table).toHaveTextContent("Não analisada");
+    expect(screen.getByRole("button", { name: "Analisar" })).toBeInTheDocument();
+    expect(table).toHaveTextContent("Sem lances");
+    expect(table).toHaveTextContent("Não suportada");
+
+    act(() => {
+      emitQueue({
+        snapshot: {
+          revision: 1,
+          running: { game_id: 2, done: 41, total: 70 },
+          queued: [3],
+          batch: { total: 2, done: 0, failed: [] },
+          ms_per_position: 1000,
+          stopped: null,
+        },
+        ended: null,
+      });
+    });
+
+    expect(screen.getByText("Analisando 41/70")).toBeInTheDocument();
+    expect(screen.getByText("Na fila")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Cancelar análise de JogadorA vs Oponente3/ }));
+    expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(3);
+  });
+
+  it("botão de lote conta pendentes filtradas, pede confirmação com estimativa e mostra BatchBar", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 0));
+    const user = userEvent.setup();
+    let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void = () => {};
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
+    vi.mocked(tauriApi.enqueueAnalyses).mockResolvedValue();
+    vi.mocked(tauriApi.cancelAnalysis).mockResolvedValue();
+    vi.mocked(tauriApi.cancelAllAnalyses).mockResolvedValue();
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      row({ id: 1, analysis: { status: "complete", accuracy_white: 90, accuracy_black: 85 } }),
+      row({ id: 2, user_color: "White", ply_count: 59, analysis: { status: "none" } }),
+      row({ id: 3, user_color: "Black", ply_count: 59, analysis: { status: "partial", done: 10, total: 60 } }),
+    ]);
+
+    renderScreen();
+    const batchBtn = await screen.findByRole("button", { name: /Analisar pendentes em lote/ });
+    expect(batchBtn).toHaveTextContent("2");
+    expect(batchBtn).toBeEnabled();
+
+    await user.click(batchBtn);
+    expect(
+      screen.getByText(/Analisar 2 partidas\? O tempo depende do computador\./),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Confirmar análise em lote" }));
+    expect(tauriApi.enqueueAnalyses).toHaveBeenCalledWith([2, 3], false);
+
+    act(() => {
+      emitQueue({
+        snapshot: {
+          revision: 1,
+          running: { game_id: 2, done: 15, total: 60 },
+          queued: [3],
+          batch: { total: 2, done: 0, failed: [] },
+          ms_per_position: 1000,
+          stopped: null,
+        },
+        ended: null,
+      });
+    });
+
+    const bar = screen.getByRole("status", { name: "Progresso da análise em lote" });
+    expect(bar).toHaveTextContent("1 de 2");
+    expect(bar).toHaveTextContent("JogadorA vs Oponente2");
+    expect(bar).toHaveTextContent("15/60 posições");
+    expect(batchBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancelar atual" }));
+    expect(tauriApi.cancelAnalysis).toHaveBeenCalledWith(2);
+
+    await user.click(screen.getByRole("button", { name: "Cancelar tudo" }));
+    expect(tauriApi.cancelAllAnalyses).toHaveBeenCalledOnce();
+
+    act(() => {
+      emitQueue({
+        snapshot: {
+          revision: 2,
+          running: null,
+          queued: [],
+          batch: { total: 2, done: 1, failed: [{ game_id: 3, message: "motor falhou" }] },
+          ms_per_position: 1000,
+          stopped: "3 falhas seguidas",
+        },
+        ended: null,
+      });
+    });
+
+    const stoppedBar = screen.getByRole("alert", { name: "Progresso da análise em lote" });
+    expect(stoppedBar).toHaveTextContent("Lote interrompido: 3 falhas seguidas");
+    expect(stoppedBar).toHaveTextContent("1 falha: motor falhou");
+  });
+
+  it("F resposta antiga de listGames não sobrescreve a mais nova", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 0));
+    const rs: ((g: tauriApi.GameRow[]) => void)[] = [];
+    vi.mocked(tauriApi.listGames).mockImplementation(() => new Promise((r) => { rs.push(r); }));
+
+    renderScreen();
+    await waitFor(() => expect(rs.length).toBe(2));
+
+    await act(async () => rs[1]([row({ id: 7 }), row({ id: 8 })]));
+    await act(async () => rs[0]([row({ id: 7 })]));
+
+    expect(screen.getByText("Oponente8")).toBeInTheDocument();
+  });
+
+  it("G erro de listGames some quando uma recarga posterior funciona", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 0));
+    vi.mocked(tauriApi.listGames).mockReset();
+    vi.mocked(tauriApi.listGames)
+      .mockRejectedValueOnce("table game_summaries already exists")
+      .mockResolvedValue([row({ id: 7 })]);
+
+    renderScreen();
+
+    expect(await screen.findByText("Oponente7")).toBeInTheDocument();
+    expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
   });
 });

@@ -40,6 +40,7 @@ const PATHS = {
     </>
   ),
   import: <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />,
+  zap: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

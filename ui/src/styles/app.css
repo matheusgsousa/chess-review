@@ -314,6 +314,14 @@ p {
   color: var(--color-accent);
 }
 
+.status-chip--queued {
+  color: var(--move-inaccuracy);
+}
+
+.status-chip--running {
+  color: var(--move-brilliant);
+}
+
 /* ---------- Páginas e cartões ---------- */
 .page {
   height: 100%;
@@ -681,6 +689,66 @@ input[type="file"]::file-selector-button {
 
 .row-status-partial {
   display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.row-status-active {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.btn__count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.batch-bar--stopped {
+  border-color: var(--color-danger);
+}
+
+.batch-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.batch-bar__main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.batch-bar__failures {
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+}
+
+.batch-bar__actions {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
 }

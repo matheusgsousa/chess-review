@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import type { GameRow, UserResult } from "../../api/tauri";
 import { useAnalysis } from "../../lib/analysis";
 import { formatDate, formatTimeControl } from "../../lib/format";
@@ -8,7 +7,6 @@ interface Props {
   games: GameRow[];
   onReview: (id: number) => void;
   onClearFilters: () => void;
-  onAnalysisFinished: () => void;
 }
 
 const RESULT_BADGE: Record<UserResult, { short: string; label: string; cls: string }> = {
@@ -25,7 +23,6 @@ export function GamesTable({
   games,
   onReview,
   onClearFilters,
-  onAnalysisFinished,
 }: Props) {
   if (!games.length) {
     return (
@@ -59,7 +56,6 @@ export function GamesTable({
             key={g.id}
             game={g}
             onReview={onReview}
-            onAnalysisFinished={onAnalysisFinished}
           />
         ))}
       </tbody>
@@ -70,19 +66,10 @@ export function GamesTable({
 interface RowProps {
   game: GameRow;
   onReview: (id: number) => void;
-  onAnalysisFinished: () => void;
 }
 
-function GameTableRow({ game: g, onReview, onAnalysisFinished }: RowProps) {
-  const { run, start } = useAnalysis(g.id);
-  const prevStatus = useRef(run?.status);
-
-  useEffect(() => {
-    if (prevStatus.current === "running" && run?.status === "finished") {
-      onAnalysisFinished();
-    }
-    prevStatus.current = run?.status;
-  }, [run?.status, onAnalysisFinished]);
+function GameTableRow({ game: g, onReview }: RowProps) {
+  const { run, start, cancel } = useAnalysis(g.id);
 
   const badge = g.user_result ? RESULT_BADGE[g.user_result] : null;
   const userWhite = g.user_color === "White";
@@ -173,6 +160,7 @@ function GameTableRow({ game: g, onReview, onAnalysisFinished }: RowProps) {
           run={run}
           onReview={() => onReview(g.id)}
           onAnalyze={start}
+          onCancel={cancel}
         />
       </td>
     </tr>
@@ -184,25 +172,55 @@ function RowStatus({
   run,
   onReview,
   onAnalyze,
+  onCancel,
 }: {
   game: GameRow;
   run: ReturnType<typeof useAnalysis>["run"];
   onReview: () => void;
   onAnalyze: () => void;
+  onCancel: () => Promise<void>;
 }) {
+  if (run?.status === "queued") {
+    return (
+      <div className="row-status-active">
+        <span className="status-chip status-chip--queued">Na fila</span>
+        <button
+          type="button"
+          className="btn btn--small"
+          aria-label={`Cancelar análise de ${g.white} vs ${g.black}`}
+          onClick={() => void onCancel()}
+        >
+          Cancelar
+        </button>
+      </div>
+    );
+  }
   if (run?.status === "running") {
     return (
-      <span className="status-chip status-chip--running">
-        {run.progress ? `Analisando ${run.progress.done}/${run.progress.total}` : "Analisando..."}
-      </span>
+      <div className="row-status-active">
+        <span className="status-chip status-chip--running">
+          {run.progress ? `Analisando ${run.progress.done}/${run.progress.total}` : "Analisando..."}
+        </span>
+        <button
+          type="button"
+          className="btn btn--small"
+          aria-label={`Cancelar análise de ${g.white} vs ${g.black}`}
+          onClick={() => void onCancel()}
+        >
+          Cancelar
+        </button>
+      </div>
     );
   }
   const a = g.analysis;
   if (a.status === "complete") {
     return (
-      <button type="button" className="btn btn--small" onClick={onReview}>
-        Revisar ›
-      </button>
+      <div className="row-status-partial">
+        <span className="subtle">Analisada</span>
+        <button type="button" className="btn btn--small" onClick={onReview}>
+          Revisar ›
+        </button>
+      </div>
     );
   }
   if (a.status === "unsupported") {
@@ -214,7 +232,7 @@ function RowStatus({
   if (a.status === "partial") {
     return (
       <div className="row-status-partial">
-        <span className="subtle num">{`${a.done} de ${a.total}`}</span>
+        <span className="subtle num">{`Parcial, ${a.done} de ${a.total}`}</span>
         <button type="button" className="btn btn--small btn--outline-accent" onClick={onAnalyze}>
           Continuar
         </button>
@@ -222,8 +240,11 @@ function RowStatus({
     );
   }
   return (
-    <button type="button" className="btn btn--small btn--outline-accent" onClick={onAnalyze}>
-      Analisar
-    </button>
+    <div className="row-status-partial">
+      <span className="subtle">Não analisada</span>
+      <button type="button" className="btn btn--small btn--outline-accent" onClick={onAnalyze}>
+        Analisar
+      </button>
+    </div>
   );
 }

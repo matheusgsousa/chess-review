@@ -80,6 +80,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   const inFlight = useRef(false);
   const lastUser = useRef<string | null>(null);
+  const pendingAutoSync = useRef(false);
 
   const runSync = useCallback(async (range: SyncRange, isAuto: boolean) => {
     if (inFlight.current) return;
@@ -118,6 +119,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       inFlight.current = false;
       setSyncing(false);
       setProgress(null);
+      if (pendingAutoSync.current) {
+        pendingAutoSync.current = false;
+        void runSync("recent", true);
+      }
     }
   }, []);
 
@@ -141,13 +146,19 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const normalized = user.trim().toLowerCase();
       if (normalized === "") {
         lastUser.current = "";
+        pendingAutoSync.current = false;
         setNeedsUser(true);
         return;
       }
       if (lastUser.current !== normalized) {
         lastUser.current = normalized;
         setNeedsUser(false);
-        void runSync("recent", true);
+        if (inFlight.current) {
+          pendingAutoSync.current = true;
+          void cancelSync();
+        } else {
+          void runSync("recent", true);
+        }
       }
     },
     [runSync],
