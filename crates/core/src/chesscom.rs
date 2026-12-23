@@ -435,6 +435,9 @@ fn sleep_cancellable(duration: Duration, cancel: &AtomicBool) -> bool {
     }
 }
 
+const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Cliente HTTP real da PubAPI.
 pub struct HttpSource {
     agent: ureq::Agent,
@@ -448,10 +451,52 @@ impl HttpSource {
     }
 
     pub fn with_base_url(contact: &str, base_url: &str) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .build();
         Self {
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ureq::Agent::new_with_config(config),
             user_agent: format!("chess-review/0.1 ({contact})"),
             base_url: base_url.trim_end_matches('/').to_string(),
+        }
+    }
+
+    fn get_text(&self, url: &str, user_for_404: Option<&str>) -> Result<Option<String>, SyncError> {
+        let mut resp = self
+            .agent
+            .get(url)
+            .header("User-Agent", &self.user_agent)
+            .call()
+            .map_err(|e| SyncError::Network(e.to_string()))?;
+
+        let status = resp.status().as_u16();
+        match status {
+            200..=299 => {
+                let body = resp
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_BODY_BYTES)
+                    .read_to_string()
+                    .map_err(|e| SyncError::Network(e.to_string()))?;
+                Ok(Some(body))
+            }
+            404 => match user_for_404 {
+                Some(user) => Err(SyncError::UserNotFound(user.to_string())),
+                None => Ok(None),
+            },
+            410 => Ok(None),
+            429 => {
+                let retry_after = resp
+                    .headers()
+                    .get("Retry-After")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .map(Duration::from_secs);
+                Err(SyncError::RateLimited { retry_after })
+            }
+            500..=599 => Err(SyncError::Network(format!("HTTP {status}"))),
+            other => Err(SyncError::BadResponse(format!("HTTP {other}"))),
         }
     }
 }
@@ -471,21 +516,9 @@ impl ChessComSource for HttpSource {
     fn months(&self, user: &str) -> Result<Vec<Month>, SyncError> {
         let user = validate_username(user)?;
         let url = format!("{}/pub/player/{user}/games/archives", self.base_url);
-        match self
-            .agent
-            .get(&url)
-            .header("User-Agent", &self.user_agent)
-            .call()
-        {
-            Ok(mut resp) => {
-                let body = resp
-                    .body_mut()
-                    .read_to_string()
-                    .map_err(|e| SyncError::Network(e.to_string()))?;
-                parse_archives(&body)
-            }
-            Err(ureq::Error::StatusCode(404)) => Err(SyncError::UserNotFound(user)),
-            Err(e) => Err(SyncError::Network(e.to_string())),
+        match self.get_text(&url, Some(&user))? {
+            Some(body) => parse_archives(&body),
+            None => Err(SyncError::UserNotFound(user)),
         }
     }
 
@@ -495,21 +528,9 @@ impl ChessComSource for HttpSource {
             "{}/pub/player/{user}/games/{:04}/{:02}",
             self.base_url, month.year, month.month
         );
-        match self
-            .agent
-            .get(&url)
-            .header("User-Agent", &self.user_agent)
-            .call()
-        {
-            Ok(mut resp) => {
-                let body = resp
-                    .body_mut()
-                    .read_to_string()
-                    .map_err(|e| SyncError::Network(e.to_string()))?;
-                parse_archive(&body)
-            }
-            Err(ureq::Error::StatusCode(404)) => Ok(vec![]),
-            Err(e) => Err(SyncError::Network(e.to_string())),
+        match self.get_text(&url, None)? {
+            Some(body) => parse_archive(&body),
+            None => Ok(vec![]),
         }
     }
 }

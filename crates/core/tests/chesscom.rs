@@ -455,3 +455,91 @@ fn progress_not_unused() {
     };
     assert_eq!(p.done, 1);
 }
+
+type HttpResponse = (&'static str, Vec<(&'static str, &'static str)>, String);
+
+fn spawn_http_server(responses: Vec<HttpResponse>) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for (status, headers, body) in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let mut resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                body.len()
+            );
+            for (k, v) in headers {
+                resp.push_str(&format!("{k}: {v}\r\n"));
+            }
+            resp.push_str("\r\n");
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.write_all(body.as_bytes()).unwrap();
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn http_source_handles_status_codes_retry_after_and_large_body() {
+    use chess_review_core::chesscom::HttpSource;
+
+    let big_pgn = "x".repeat(11 * 1024 * 1024);
+    let big_json = format!(
+        r#"{{"games":[{{"url":"https://chess.com/g/big","pgn":"{big_pgn}","end_time":100,"rules":"chess"}}]}}"#
+    );
+
+    let base = spawn_http_server(vec![
+        ("404 Not Found", vec![], String::new()),
+        ("404 Not Found", vec![], String::new()),
+        ("410 Gone", vec![], String::new()),
+        (
+            "429 Too Many Requests",
+            vec![("Retry-After", "7")],
+            String::new(),
+        ),
+        ("429 Too Many Requests", vec![], String::new()),
+        ("503 Service Unavailable", vec![], String::new()),
+        (
+            "200 OK",
+            vec![("Content-Type", "application/json")],
+            big_json,
+        ),
+    ]);
+
+    let http = HttpSource::with_base_url("test", &base);
+
+    // 1. 404 em archives -> UserNotFound
+    assert!(matches!(
+        http.months("JogadorA"),
+        Err(SyncError::UserNotFound(_))
+    ));
+    // 2. 404 em mês -> vazio
+    assert_eq!(http.games("JogadorA", m(2026, 12)).unwrap(), vec![]);
+    // 3. 410 em mês -> vazio
+    assert_eq!(http.games("JogadorA", m(2026, 12)).unwrap(), vec![]);
+    // 4. 429 com Retry-After
+    assert!(matches!(
+        http.games("JogadorA", m(2026, 12)),
+        Err(SyncError::RateLimited {
+            retry_after: Some(d)
+        }) if d == Duration::from_secs(7)
+    ));
+    // 5. 429 sem Retry-After
+    assert!(matches!(
+        http.games("JogadorA", m(2026, 12)),
+        Err(SyncError::RateLimited { retry_after: None })
+    ));
+    // 6. 503 -> Network
+    assert!(matches!(
+        http.games("JogadorA", m(2026, 12)),
+        Err(SyncError::Network(_))
+    ));
+    // 7. Corpo > 10 MB (11 MB) é lido normalmente
+    let big = http.games("JogadorA", m(2026, 12)).unwrap();
+    assert_eq!(big.len(), 1);
+}

@@ -8,7 +8,8 @@ use chess_review_core::store::{ImportReport, Store};
 use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::path::BaseDirectory;
 use tauri::utils::config::BundleType;
@@ -23,6 +24,19 @@ struct AppState {
     db_path: PathBuf,
     book: Arc<OpeningBook>,
     analyses: AnalysisRegistry,
+    sync_lock: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+struct SyncGuard<'a> {
+    lock: &'a Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl Drop for SyncGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.lock.lock() {
+            *guard = None;
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -105,7 +119,27 @@ fn open_store(path: &Path) -> Result<Store, String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn sync_games(state: State<'_, AppState>) -> Result<SyncReport, String> {
+async fn sync_games(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    range: SyncRange,
+) -> Result<SyncReport, String> {
+    let cancel = {
+        let mut guard = state
+            .sync_lock
+            .lock()
+            .map_err(|_| "erro interno ao sincronizar".to_string())?;
+        if guard.is_some() {
+            return Err("sincronização já em andamento".to_string());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        *guard = Some(flag.clone());
+        flag
+    };
+    let _guard = SyncGuard {
+        lock: &state.sync_lock,
+    };
+
     let db_path = state.db_path.clone();
     let now = current_unix_secs();
     tauri::async_runtime::spawn_blocking(move || {
@@ -113,12 +147,22 @@ async fn sync_games(state: State<'_, AppState>) -> Result<SyncReport, String> {
         let book = OpeningBook::empty();
         let svc = AppService::new(&store, &book);
         let source = HttpSource::new("chess-review-desktop");
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        svc.sync_games(&source, SyncRange::Recent, now, &cancel, |_| {})
-            .map_err(|e| e.to_string())
+        svc.sync_games(&source, range, now, &cancel, |progress| {
+            let _ = app.emit("sync-progress", progress);
+        })
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("erro interno ao sincronizar: {e}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn cancel_sync(state: State<'_, AppState>) {
+    if let Ok(guard) = state.sync_lock.lock() {
+        if let Some(flag) = guard.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -402,11 +446,13 @@ pub fn run() {
                 db_path: db.path,
                 book: Arc::new(OpeningBook::embedded()),
                 analyses: AnalysisRegistry::default(),
+                sync_lock: Mutex::new(None),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             sync_games,
+            cancel_sync,
             import_pgn,
             import_pgn_file,
             list_games,
