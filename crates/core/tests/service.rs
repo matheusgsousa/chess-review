@@ -1,8 +1,10 @@
 use chess_review_core::book::OpeningBook;
-use chess_review_core::chesscom::{ChessComSource, RemoteGame, SyncError};
+use chess_review_core::chesscom::{ChessComSource, Month, RemoteGame, SyncError, SyncRange};
 use chess_review_core::engine::{Analysis, Engine, EngineError, Limit, Score};
 use chess_review_core::pgn::Color;
-use chess_review_core::service::{AppService, PositionEval, ReviewPayload, ServiceError, Settings};
+use chess_review_core::service::{
+    AnalysisStatus, AppService, PositionEval, ReviewPayload, ServiceError, Settings, UserResult,
+};
 use chess_review_core::store::Store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -26,10 +28,17 @@ struct FakeSource {
 }
 
 impl ChessComSource for FakeSource {
-    fn games(&self, _user: &str, year: u16, month: u8) -> Result<Vec<RemoteGame>, SyncError> {
+    fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+        Ok(vec![Month {
+            year: 2026,
+            month: 12,
+        }])
+    }
+
+    fn games(&self, _user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
         match &self.games {
             Ok(list) => {
-                if (year, month) == (2026, 12) {
+                if (month.year, month.month) == (2026, 12) {
                     Ok(list.clone())
                 } else {
                     Ok(Vec::new())
@@ -152,9 +161,15 @@ fn import_pgn_sync_games_and_list_games() {
             url: "https://www.chess.com/game/live/999999".to_string(),
             pgn: SAMPLE_PGN.replace("123456", "999999"),
             end_time: 1700000000,
+            rules: "chess".to_string(),
         }]),
     };
-    let synced = svc.sync_games(&ok_src, (2026, 12)).unwrap();
+    let cancel = AtomicBool::new(false);
+    // 2026-12-20T12:00:00Z = 1797768000
+    let now = 1_797_768_000;
+    let synced = svc
+        .sync_games(&ok_src, SyncRange::Recent, now, &cancel, |_| {})
+        .unwrap();
     assert_eq!(synced.new_games, 1);
     assert_eq!(svc.list_games().unwrap().len(), 2);
 
@@ -162,7 +177,7 @@ fn import_pgn_sync_games_and_list_games() {
         games: Err("sem conexão".to_string()),
     };
     assert!(matches!(
-        svc.sync_games(&err_src, (2026, 12)),
+        svc.sync_games(&err_src, SyncRange::Recent, now, &cancel, |_| {}),
         Err(ServiceError::Sync(_))
     ));
 }
@@ -170,7 +185,11 @@ fn import_pgn_sync_games_and_list_games() {
 struct UnreachableSource;
 
 impl ChessComSource for UnreachableSource {
-    fn games(&self, user: &str, _: u16, _: u8) -> Result<Vec<RemoteGame>, SyncError> {
+    fn months(&self, user: &str) -> Result<Vec<Month>, SyncError> {
+        panic!("a rede não deve ser consultada sem usuário (recebido: {user:?})");
+    }
+
+    fn games(&self, user: &str, _: Month) -> Result<Vec<RemoteGame>, SyncError> {
         panic!("a rede não deve ser consultada sem usuário (recebido: {user:?})");
     }
 }
@@ -180,9 +199,16 @@ fn sync_without_user_asks_for_it_without_touching_the_network() {
     let store = Store::open_in_memory().unwrap();
     let book = OpeningBook::empty();
     let svc = AppService::new(&store, &book);
+    let cancel = AtomicBool::new(false);
 
     let err = svc
-        .sync_games(&UnreachableSource, (2026, 12))
+        .sync_games(
+            &UnreachableSource,
+            SyncRange::Recent,
+            1_797_768_000,
+            &cancel,
+            |_| {},
+        )
         .unwrap_err()
         .to_string();
     assert!(err.contains("usuário do chess.com"), "{err}");
@@ -325,6 +351,8 @@ fn analyse_game_propagates_engine_error() {
     };
     let res = svc.analyse_game(id, &mut engine, Arc::new(AtomicBool::new(false)), |_, _| {});
     assert!(matches!(res, Err(ServiceError::Engine(EngineError::Died))));
+    let partial = store.get_analysis(id).unwrap().unwrap();
+    assert_eq!(partial.len(), 1);
 }
 
 /// Motor que devolve as avaliações em ordem; depois delas, a posição não tem lance legal.
@@ -627,4 +655,99 @@ fn partida_analisada_antes_da_p8_abre_completa_sem_motor() {
         .unwrap();
     assert_eq!(engine.calls, 0);
     assert_eq!(again, review);
+}
+
+#[test]
+fn list_games_computes_summaries_analysis_status_and_user_result() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::embedded();
+    let svc = AppService::new(&store, &book);
+
+    svc.save_settings(&Settings {
+        chesscom_user: "jogadora".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+
+    // 1) Partida vencida pelas brancas (JogadorA), com 2 lances (3 posições)
+    svc.import_pgn("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n[Link \"https://example.com/1\"]\n\n1. e4 e5 1-0\n")
+        .unwrap();
+    // 2) Partida empatada, JogadorA de pretas
+    svc.import_pgn("[White \"JogadorB\"]\n[Black \"JogadorA\"]\n[Result \"1/2-1/2\"]\n[Link \"https://example.com/2\"]\n\n1. d4 d5 1/2-1/2\n")
+        .unwrap();
+    // 3) Partida sem o usuário, resultado "*"
+    svc.import_pgn("[White \"Outro1\"]\n[Black \"Outro2\"]\n[Result \"*\"]\n[Link \"https://example.com/3\"]\n\n1. c4 *\n")
+        .unwrap();
+
+    let rows = svc.list_games().unwrap();
+    assert_eq!(rows.len(), 3);
+
+    let r3 = rows.iter().find(|r| r.white == "Outro1").unwrap();
+    assert_eq!(r3.user_color, None);
+    assert_eq!(r3.user_result, None);
+    assert_eq!(r3.ply_count, Some(1));
+    assert_eq!(r3.analysis, AnalysisStatus::None);
+
+    let r2 = rows.iter().find(|r| r.white == "JogadorB").unwrap();
+    assert_eq!(r2.user_color, Some(Color::Black));
+    assert_eq!(r2.user_result, Some(UserResult::Draw));
+    assert_eq!(r2.ply_count, Some(2));
+    assert_eq!(r2.analysis, AnalysisStatus::None);
+
+    let r1 = rows.iter().find(|r| r.white == "JogadorA").unwrap();
+    assert_eq!(r1.user_color, Some(Color::White));
+    assert_eq!(r1.user_result, Some(UserResult::Win));
+    assert_eq!(r1.ply_count, Some(2));
+    assert_eq!(r1.analysis, AnalysisStatus::None);
+
+    // Análise parcial em r1 (2 de 3 posições)
+    let mut engine = FakeEngine {
+        calls: 0,
+        fail_on_call: Some(3),
+        cancel_after_call: None,
+    };
+    let _ = svc.analyse_game(
+        r1.id,
+        &mut engine,
+        Arc::new(AtomicBool::new(false)),
+        |_, _| {},
+    );
+    let rows_partial = svc.list_games().unwrap();
+    let r1_p = rows_partial.iter().find(|r| r.id == r1.id).unwrap();
+    assert_eq!(r1_p.analysis, AnalysisStatus::Partial { done: 2, total: 3 });
+
+    // Completa análise em r1
+    let mut engine2 = FakeEngine::ok();
+    svc.analyse_game(
+        r1.id,
+        &mut engine2,
+        Arc::new(AtomicBool::new(false)),
+        |_, _| {},
+    )
+    .unwrap();
+    let rows_done = svc.list_games().unwrap();
+    let r1_d = rows_done.iter().find(|r| r.id == r1.id).unwrap();
+    assert!(matches!(
+        r1_d.analysis,
+        AnalysisStatus::Complete {
+            accuracy_white,
+            accuracy_black
+        } if accuracy_white > 0.0 && accuracy_black > 0.0
+    ));
+}
+
+#[test]
+fn get_review_returns_initial_fen_for_custom_setup_without_moves() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1";
+    svc.import_pgn(&format!(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[FEN \"{fen}\"]\n\n*\n"
+    ))
+    .unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let rev = svc.get_review(id).unwrap();
+    assert_eq!(rev.initial_fen, fen);
+    assert!(rev.plies.is_empty());
 }

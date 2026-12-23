@@ -10,12 +10,20 @@ interface BoardProps {
   /** Lance que levou à posição; null na inicial. */
   ply: PlyData | null;
   flipped: boolean;
+  /** Resultado da partida quando o tabuleiro está após o último lance. */
+  gameEndResult?: string | null;
 }
 
 const SIDE = { White: "brancas", Black: "pretas" };
 
-function describe(fen: string, ply: PlyData | null): string {
-  const turn = sideToMove(fen) === "White" ? "Brancas jogam" : "Pretas jogam";
+function describe(fen: string, ply: PlyData | null, gameEndResult?: string | null): string {
+  const turn = gameEndResult
+    ? gameEndResult === "*"
+      ? "Fim dos lances"
+      : `Fim da partida, ${gameEndResult}`
+    : sideToMove(fen) === "White"
+      ? "Brancas jogam"
+      : "Pretas jogam";
   if (!ply) return `Tabuleiro: posição inicial. ${turn}.`;
   const move = `${moveNumber(ply)}. ${ply.san} das ${SIDE[ply.color]}`;
   const verdict = ply.review ? `, ${MOVE_CLASS[ply.review.class].label}` : "";
@@ -23,7 +31,7 @@ function describe(fen: string, ply: PlyData | null): string {
 }
 
 /** Tabuleiro quadrado que preenche a altura do contêiner; peças e textos escalam junto. */
-export const Board = memo(function Board({ fen, ply, flipped }: BoardProps) {
+export const Board = memo(function Board({ fen, ply, flipped, gameEndResult }: BoardProps) {
   const pieces = parseFen(fen);
   const squares = squaresInView(flipped);
   const from = ply?.uci.slice(0, 2);
@@ -33,7 +41,7 @@ export const Board = memo(function Board({ fen, ply, flipped }: BoardProps) {
     ply?.review && MOVE_CLASS[ply.review.class].showsBestMove ? ply.review.best_uci : "";
 
   return (
-    <div className="board" role="img" aria-label={describe(fen, ply)}>
+    <div className="board" role="img" aria-label={describe(fen, ply, gameEndResult)}>
       <div className="board__grid" aria-hidden="true">
         {squares.map((square, index) => {
           const [file, rank] = square;

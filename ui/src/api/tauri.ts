@@ -52,23 +52,58 @@ export interface PlyData {
   best_san: string | null;
 }
 
+export type UserResult = "win" | "loss" | "draw";
+
+export type AnalysisStatus =
+  | { status: "none" }
+  | { status: "partial"; done: number; total: number }
+  | { status: "complete"; accuracy_white: number; accuracy_black: number }
+  | { status: "unsupported" };
+
 export interface GameRow {
   id: number;
-  key: string;
   white: string;
   black: string;
   white_elo: number | null;
   black_elo: number | null;
   result: string;
   date: string | null;
-  link: string | null;
   time_control: string | null;
-  analysed: boolean;
+  user_color: Color | null;
+  user_result: UserResult | null;
+  opening: Opening | null;
+  ply_count: number | null;
+  analysis: AnalysisStatus;
 }
 
 export interface ImportReport {
   new_games: number;
   total_games: number;
+  skipped_variants: number;
+  skipped_unreadable: number;
+}
+
+export type SyncRange = "recent" | "full";
+
+export interface SyncProgress {
+  month: string;
+  done: number;
+  total: number;
+  new_games: number;
+}
+
+export type Interruption =
+  | { kind: "cancelled" }
+  | { kind: "failed"; message: string };
+
+export interface SyncReport {
+  new_games: number;
+  total_games: number;
+  skipped_variants: number;
+  skipped_unreadable: number;
+  months_done: number;
+  months_total: number;
+  interrupted: Interruption | null;
 }
 
 export interface ReviewPayload {
@@ -89,6 +124,7 @@ export interface ReviewPayload {
   accuracy_black: number | null;
   /** null se a partida não foi analisada. */
   initial_eval: PositionEval | null;
+  initial_fen: string;
   plies: PlyData[];
   /** PGN salvo, sem alteração. */
   pgn: string;
@@ -117,8 +153,20 @@ export interface AnalysisProgress {
   total: number;
 }
 
-export function syncGames(): Promise<ImportReport> {
-  return invoke<ImportReport>("sync_games");
+export function syncGames(range: SyncRange = "recent"): Promise<SyncReport> {
+  return invoke<SyncReport>("sync_games", { range });
+}
+
+export function cancelSync(): Promise<void> {
+  return invoke<void>("cancel_sync");
+}
+
+export function onSyncProgress(
+  handler: (progress: SyncProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<SyncProgress>("sync-progress", (event) => {
+    handler(event.payload);
+  });
 }
 
 export function importPgn(text: string): Promise<ImportReport> {

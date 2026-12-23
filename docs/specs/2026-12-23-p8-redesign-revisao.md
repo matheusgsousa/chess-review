@@ -88,7 +88,7 @@ Verificados no código do pacote e do app.
 | Container queries | exigem Chromium 105 ou Safari 16 | aceitar. O WebView2 se atualiza sozinho; no Linux, conferir no AppImage |
 | Altura | `.app-shell` tem `100vh`; com o aviso, a tela estoura, e o `body` não rola | conteúdo em coluna flexível, e a Revisão ocupa o que sobra |
 | Rolagem | `.page` esconde o excesso e cortaria Configurações | Partidas e Configurações rolam por dentro |
-| Janela mínima | pelas medidas do CSS, a 900x640 sobram cerca de 364 px de tabuleiro, limitado pela largura, e 210 px de tabela sem aviso | aceitar. A tabela tem no mínimo 120 px, e o painel rola se faltar altura |
+| Janela mínima | pelas medidas do CSS, a 900x640 sobram cerca de 364 px de tabuleiro, limitado pela largura, e 210 px de tabela sem aviso | aceitar. A tabela tem no mínimo 120 px, ou 72 px se o painel tiver até 570 px de altura, e o painel rola se faltar altura |
 | Tabuleiro acessível | `grid` sem linhas e 64 casas anunciadas | imagem única com rótulo que descreve o lance e quem joga; casas ocultas ao leitor |
 | Classe na tabela | o ícone é oculto ao leitor de tela | o nome do botão inclui a classe |
 | Contraste | símbolo branco sobre verde: 2,4:1; título "capivara" sobre o cartão: 2,95:1; texto sutil: 4,39:1, e não 4,6 | símbolo escuro em Melhor, Excelente e Livro; título em `#E57370`; texto sutil `#918F8A` |

@@ -66,9 +66,13 @@ export interface Position {
 }
 
 /** Posição depois de `count` meios-lances (0 = antes do primeiro). */
-export function positionAt(plies: PlyData[], count: number): Position {
+export function positionAt(
+  plies: PlyData[],
+  count: number,
+  initialFen = INITIAL_FEN,
+): Position {
   const ply = plies[count - 1] ?? null;
-  const fen = ply?.fen_after ?? plies[0]?.fen_before ?? INITIAL_FEN;
+  const fen = ply?.fen_after ?? plies[0]?.fen_before ?? initialFen;
 
   const captured: Position["captured"] = { White: [], Black: [] };
   for (const played of plies.slice(0, count)) {

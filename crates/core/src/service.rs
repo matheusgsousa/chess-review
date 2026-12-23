@@ -1,11 +1,15 @@
 //! Camada de aplicação (`AppService`): orquestra persistência, sincronização, análise e revisão.
 
 use crate::book::{Opening, OpeningBook};
-use crate::chesscom::{sync_recent, ChessComSource, SyncError};
+use crate::chesscom::{
+    sync_with_source, ChessComSource, SyncError, SyncOutcome, SyncProgress, SyncRange, SyncReport,
+};
 use crate::classify::{classify, ClassifyError, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
 use crate::pgn::{parse_pgn, Color, Game, PgnError};
-use crate::store::{import_pgn as store_import_pgn, GameRow, ImportReport, Store, StoreError};
+use crate::store::{
+    import_pgn as store_import_pgn, GameSummaryRow, ImportReport, Store, StoreError, SummaryOutput,
+};
 use shakmaty::fen::Fen;
 use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
@@ -47,6 +51,49 @@ impl Default for Settings {
             chesscom_user: String::new(),
         }
     }
+}
+
+pub const SUMMARY_VERSION: u32 = 1;
+const SUMMARY_BATCH_SIZE: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserResult {
+    Win,
+    Loss,
+    Draw,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum AnalysisStatus {
+    None,
+    Partial {
+        done: u32,
+        total: u32,
+    },
+    Complete {
+        accuracy_white: f32,
+        accuracy_black: f32,
+    },
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GameRow {
+    pub id: i64,
+    pub white: String,
+    pub black: String,
+    pub white_elo: Option<u32>,
+    pub black_elo: Option<u32>,
+    pub result: String,
+    pub date: Option<String>,
+    pub time_control: Option<String>,
+    pub user_color: Option<Color>,
+    pub user_result: Option<UserResult>,
+    pub opening: Option<Opening>,
+    pub ply_count: Option<u32>,
+    pub analysis: AnalysisStatus,
 }
 
 /// Avaliação de uma posição sem depender de quem joga nela.
@@ -114,6 +161,7 @@ pub struct ReviewPayload {
     pub accuracy_black: Option<f32>,
     /// Avaliação da posição inicial; `None` se a partida não foi analisada.
     pub initial_eval: Option<PositionEval>,
+    pub initial_fen: String,
     pub plies: Vec<PlyData>,
     /// PGN salvo, sem alteração.
     pub pgn: String,
@@ -213,21 +261,31 @@ impl<'a> AppService<'a> {
         Ok(())
     }
 
+    /// `now`: segundos Unix. Decide a janela de 90 dias e quais meses estão fechados.
     pub fn sync_games(
         &self,
         source: &dyn ChessComSource,
-        today: (u16, u8),
-    ) -> Result<ImportReport, ServiceError> {
+        range: SyncRange,
+        now: i64,
+        cancel: &AtomicBool,
+        on_progress: impl FnMut(SyncProgress),
+    ) -> Result<SyncReport, ServiceError> {
         let settings = self.get_settings()?;
         if settings.chesscom_user.is_empty() {
             return Err(ServiceError::MissingUser);
         }
-        Ok(sync_recent(
+        match sync_with_source(
             source,
             self.store,
             &settings.chesscom_user,
-            today,
-        )?)
+            range,
+            now,
+            cancel,
+            on_progress,
+        )? {
+            SyncOutcome::Completed(report) => Ok(report),
+            SyncOutcome::CancelledBeforeFirstMonth => Err(ServiceError::Cancelled),
+        }
     }
 
     pub fn import_pgn(&self, text: &str) -> Result<ImportReport, ServiceError> {
@@ -235,7 +293,19 @@ impl<'a> AppService<'a> {
     }
 
     pub fn list_games(&self) -> Result<Vec<GameRow>, ServiceError> {
-        Ok(self.store.list_games()?)
+        while self.store.populate_summaries_batch(
+            SUMMARY_VERSION,
+            SUMMARY_BATCH_SIZE,
+            |pgn, evals_json| compute_summary(pgn, evals_json, self.book),
+        )? > 0
+        {}
+
+        let user = self.get_settings()?.chesscom_user.trim().to_lowercase();
+        let summaries = self.store.list_game_summaries()?;
+        Ok(summaries
+            .into_iter()
+            .map(|row| game_row_from_summary(row, &user))
+            .collect())
     }
 
     pub fn get_review(&self, game_id: i64) -> Result<ReviewPayload, ServiceError> {
@@ -277,9 +347,18 @@ impl<'a> AppService<'a> {
                 }
                 return Err(ServiceError::Cancelled);
             }
-            let analysis = analyse_position(engine, fen, limit)?;
-            evals.push(analysis);
-            on_progress(evals.len(), total);
+            match analyse_position(engine, fen, limit) {
+                Ok(analysis) => {
+                    evals.push(analysis);
+                    on_progress(evals.len(), total);
+                }
+                Err(err) => {
+                    if !evals.is_empty() {
+                        let _ = self.store.save_analysis(game_id, &evals);
+                    }
+                    return Err(err.into());
+                }
+            }
         }
 
         self.store.save_analysis(game_id, &evals)?;
@@ -362,6 +441,7 @@ impl<'a> AppService<'a> {
             accuracy_white,
             accuracy_black,
             initial_eval: position_evals[0],
+            initial_fen: game.initial_fen.clone(),
             plies,
             pgn,
         })
@@ -380,12 +460,130 @@ impl<'a> AppService<'a> {
     }
 }
 
+fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> SummaryOutput {
+    let Ok(mut games) = parse_pgn(pgn) else {
+        return SummaryOutput {
+            ply_count: None,
+            eco: None,
+            opening: None,
+            analysed_positions: 0,
+            accuracy_white: None,
+            accuracy_black: None,
+        };
+    };
+    let Some(game) = games.drain(..).next() else {
+        return SummaryOutput {
+            ply_count: None,
+            eco: None,
+            opening: None,
+            analysed_positions: 0,
+            accuracy_white: None,
+            accuracy_black: None,
+        };
+    };
+    let ply_count = Some(game.moves.len() as u32);
+    let opening = book.opening_of(&game);
+    let (eco, opening_name) = match opening {
+        Some(o) => (Some(o.eco), Some(o.name)),
+        None => (None, None),
+    };
+    let evals: Option<Vec<Analysis>> = evals_json.and_then(|j| serde_json::from_str(j).ok());
+    let analysed_positions = evals.as_ref().map(|e| e.len() as u32).unwrap_or(0);
+    let expected = game.moves.len() + 1;
+    let (accuracy_white, accuracy_black) = match evals.as_deref() {
+        Some(e) if e.len() == expected => match classify(&game, e, book) {
+            Ok(review) => (Some(review.accuracy_white), Some(review.accuracy_black)),
+            Err(_) => (None, None),
+        },
+        _ => (None, None),
+    };
+    SummaryOutput {
+        ply_count,
+        eco,
+        opening: opening_name,
+        analysed_positions,
+        accuracy_white,
+        accuracy_black,
+    }
+}
+
+fn game_row_from_summary(row: GameSummaryRow, user_lower: &str) -> GameRow {
+    let user_color = if user_lower.is_empty() {
+        None
+    } else if row.white.trim().to_lowercase() == user_lower {
+        Some(Color::White)
+    } else if row.black.trim().to_lowercase() == user_lower {
+        Some(Color::Black)
+    } else {
+        None
+    };
+
+    let user_result = match user_color {
+        None => None,
+        Some(color) => match row.result.as_str() {
+            "1/2-1/2" => Some(UserResult::Draw),
+            "1-0" => Some(if color == Color::White {
+                UserResult::Win
+            } else {
+                UserResult::Loss
+            }),
+            "0-1" => Some(if color == Color::Black {
+                UserResult::Win
+            } else {
+                UserResult::Loss
+            }),
+            _ => None,
+        },
+    };
+
+    let opening = match (row.eco, row.opening) {
+        (Some(eco), Some(name)) => Some(Opening { eco, name }),
+        _ => None,
+    };
+
+    let analysis = match row.ply_count {
+        None => AnalysisStatus::Unsupported,
+        Some(plies) => {
+            let total = plies + 1;
+            if row.analysed_positions == 0 {
+                AnalysisStatus::None
+            } else if let (Some(aw), Some(ab)) = (row.accuracy_white, row.accuracy_black) {
+                AnalysisStatus::Complete {
+                    accuracy_white: aw,
+                    accuracy_black: ab,
+                }
+            } else {
+                AnalysisStatus::Partial {
+                    done: row.analysed_positions.min(total),
+                    total,
+                }
+            }
+        }
+    };
+
+    GameRow {
+        id: row.id,
+        white: row.white,
+        black: row.black,
+        white_elo: row.white_elo,
+        black_elo: row.black_elo,
+        result: row.result,
+        date: row.date,
+        time_control: row.time_control,
+        user_color,
+        user_result,
+        opening,
+        ply_count: row.ply_count,
+        analysis,
+    }
+}
+
 fn collect_fens(game: &Game) -> Vec<String> {
     let mut fens: Vec<String> = game.moves.iter().map(|m| m.fen_before.clone()).collect();
     if let Some(last) = game.moves.last() {
         fens.push(last.fen_after.clone());
     } else {
-        fens.push(Fen::default().to_string());
+        fens.push(game.initial_fen.clone());
     }
     fens
 }

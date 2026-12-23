@@ -11,6 +11,13 @@ Uma entrada por decisão relevante, mais recentes no topo:
 **Consequências.** <o que muda, o que fica mais difícil>
 ```
 
+## 2026-12-23: Tabela de resumo pré-calculado (`game_summaries`) com limpeza por gatilhos
+
+**Contexto.** A tela de Partidas precisa exibir abertura, contagem de lances, status de análise e precisões logo na listagem, e recarrega a cada partida concluída. Calcular tudo ao listar 5.000 partidas a partir do PGN e do JSON de avaliações custava cerca de 910 ms por listagem, e adicionar colunas ao final de `games`/`analyses` custava o triplo de uma tabela separada porque o SQLite percorre os textos longos.
+**Decisão.** Criar a tabela `game_summaries` preenchida sob demanda por `AppService::list_games` (com controle de versão `SUMMARY_VERSION`) e usar gatilhos (`analyses_inserted` e `analyses_updated`) no SQLite para apagar o resumo sempre que a análise de uma partida for inserida ou atualizada. Cor e resultado do usuário continuam calculados ao listar, sem gravação.
+**Alternativas descartadas.** Calcular a cada listagem (lento demais para listas grandes); armazenar colunas diretamente em `games`/`analyses` (mais lento que tabela dedicada); manter o resumo atualizado manualmente em todos os pontos de escrita e na `0.3.0` (sujeito a esquecimento e incompatível com abertura pela versão anterior).
+**Consequências.** A listagem cai para poucos milissegundos após o primeiro preenchimento; `game_summaries` pode ser apagada e recalculada sem perda de dados; toda alteração em `analyses` — inclusive por versões antigas do app — invalida o resumo automaticamente no banco.
+
 ## 2026-12-23: Contrato de comandos mantido e estendido no redesign
 
 **Contexto.** O pacote de redesign espera um backend com outro contrato, em `camelCase`.

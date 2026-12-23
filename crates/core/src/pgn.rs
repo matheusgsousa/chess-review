@@ -3,7 +3,7 @@
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
 use shakmaty::uci::UciMove;
-use shakmaty::{CastlingMode, Chess, Color as SColor, EnPassantMode, Position};
+use shakmaty::{CastlingMode, Chess, Color as SColor, EnPassantMode, Position, PositionErrorKinds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Color {
@@ -39,6 +39,7 @@ pub struct Ply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Game {
     pub headers: Headers,
+    pub initial_fen: String,
     pub moves: Vec<Ply>,
 }
 
@@ -52,55 +53,130 @@ pub enum PgnError {
         number: usize,
         game: usize,
     },
+    #[error("FEN inválida na partida {game}")]
+    InvalidFen { game: usize },
+    #[error("variante não suportada \"{name}\" na partida {game}")]
+    UnsupportedVariant { name: String, game: usize },
 }
 
-/// Lê um ou mais jogos de um texto PGN.
-pub fn parse_pgn(text: &str) -> Result<Vec<Game>, PgnError> {
-    let blocks = split_games(text);
-    if blocks.is_empty() {
-        return Err(PgnError::Empty);
-    }
-    blocks
+#[derive(Debug)]
+pub struct RawGame {
+    pub text: String,
+    pub game: Result<Game, PgnError>,
+}
+
+/// Uma entrada por partida do texto. Uma ilegível não afeta as outras.
+pub fn read_games(text: &str) -> Vec<RawGame> {
+    split_blocks(text)
         .into_iter()
         .enumerate()
-        .map(|(i, (tags, movetext))| {
-            let headers = build_headers(tags);
-            let moves = parse_moves(&movetext, i + 1)?;
-            Ok(Game { headers, moves })
+        .map(|(i, (raw_text, tags, movetext))| {
+            let game = parse_single_game(tags, &movetext, i + 1);
+            RawGame {
+                text: raw_text,
+                game,
+            }
         })
         .collect()
 }
 
-type Block = (Vec<(String, String)>, String);
+/// Lê um ou mais jogos de um texto PGN. Falha na primeira partida ilegível.
+pub fn parse_pgn(text: &str) -> Result<Vec<Game>, PgnError> {
+    let raw = read_games(text);
+    if raw.is_empty() {
+        return Err(PgnError::Empty);
+    }
+    raw.into_iter().map(|r| r.game).collect()
+}
 
-fn split_games(text: &str) -> Vec<Block> {
+fn parse_single_game(
+    tags: Vec<(String, String)>,
+    movetext: &str,
+    game_num: usize,
+) -> Result<Game, PgnError> {
+    let headers = build_headers(tags);
+    if let Some((_, variant)) = headers.raw.iter().find(|(k, _)| k == "Variant") {
+        let lower = variant.trim().to_ascii_lowercase();
+        if !matches!(lower.as_str(), "standard" | "chess" | "from position") {
+            return Err(PgnError::UnsupportedVariant {
+                name: variant.clone(),
+                game: game_num,
+            });
+        }
+    }
+
+    let pos = if let Some((_, fen_str)) = headers.raw.iter().find(|(k, _)| k == "FEN") {
+        let fen: Fen = fen_str
+            .trim()
+            .parse()
+            .map_err(|_| PgnError::InvalidFen { game: game_num })?;
+        fen.into_position::<Chess>(CastlingMode::Standard)
+            .map_err(|err| {
+                if err
+                    .kinds()
+                    .contains(PositionErrorKinds::INVALID_CASTLING_RIGHTS)
+                {
+                    PgnError::UnsupportedVariant {
+                        name: "Chess960".to_string(),
+                        game: game_num,
+                    }
+                } else {
+                    PgnError::InvalidFen { game: game_num }
+                }
+            })?
+    } else {
+        Chess::default()
+    };
+
+    let initial_fen = fen_of(&pos);
+    let moves = parse_moves(pos, movetext, game_num)?;
+    Ok(Game {
+        headers,
+        initial_fen,
+        moves,
+    })
+}
+
+type Block = (String, Vec<(String, String)>, String);
+
+fn split_blocks(text: &str) -> Vec<Block> {
     let mut games: Vec<Block> = Vec::new();
     let mut in_headers = false;
     for line in text.lines() {
         let t = line.trim();
-        if t.starts_with('[') && t.ends_with(']') {
+        let is_tag = t.starts_with('[') && t.ends_with(']');
+        if is_tag {
             if !in_headers {
-                games.push((Vec::new(), String::new()));
+                games.push((String::new(), Vec::new(), String::new()));
                 in_headers = true;
             }
+            let cur = games.last_mut().unwrap();
+            cur.0.push_str(line);
+            cur.0.push('\n');
             if let Some(tag) = parse_tag(t) {
-                games.last_mut().unwrap().0.push(tag);
+                cur.1.push(tag);
             }
         } else {
             in_headers = false;
             if t.is_empty() {
+                if let Some(cur) = games.last_mut() {
+                    cur.0.push_str(line);
+                    cur.0.push('\n');
+                }
                 continue;
             }
             match games.last_mut() {
                 Some(g) => {
-                    g.1.push_str(t);
-                    g.1.push(' ');
+                    g.0.push_str(line);
+                    g.0.push('\n');
+                    g.2.push_str(t);
+                    g.2.push(' ');
                 }
-                None => games.push((Vec::new(), format!("{t} "))),
+                None => games.push((format!("{line}\n"), Vec::new(), format!("{t} "))),
             }
         }
     }
-    games.retain(|(tags, mt)| !tags.is_empty() || !mt.trim().is_empty());
+    games.retain(|(_, tags, mt)| !tags.is_empty() || !mt.trim().is_empty());
     games
 }
 
@@ -127,9 +203,8 @@ fn build_headers(tags: Vec<(String, String)>) -> Headers {
     }
 }
 
-fn parse_moves(movetext: &str, game: usize) -> Result<Vec<Ply>, PgnError> {
+fn parse_moves(mut pos: Chess, movetext: &str, game: usize) -> Result<Vec<Ply>, PgnError> {
     let mut plies: Vec<Ply> = Vec::new();
-    let mut pos = Chess::default();
     let chars: Vec<char> = movetext.chars().collect();
     let mut i = 0;
     let mut token = String::new();

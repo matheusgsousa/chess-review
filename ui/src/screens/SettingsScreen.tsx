@@ -13,9 +13,10 @@ import { errorMessage } from "../lib/format";
 
 interface SettingsScreenProps {
   onUpdateFound?: (update: AvailableUpdate) => void;
+  onUserSaved?: (user: string) => void;
 }
 
-export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
+export function SettingsScreen({ onUpdateFound, onUserSaved }: SettingsScreenProps) {
   const [stockfishPath, setStockfishPath] = useState("");
   const [depth, setDepth] = useState("18");
   const [threads, setThreads] = useState("2");
@@ -111,6 +112,7 @@ export function SettingsScreen({ onUpdateFound }: SettingsScreenProps) {
         hash_mb: parsedHash,
         chesscom_user: chesscomUser.trim(),
       });
+      onUserSaved?.(chesscomUser.trim());
       setStatus("Configurações salvas com sucesso.");
     } catch (err) {
       setError(`Erro ao salvar configurações: ${errorMessage(err)}`);

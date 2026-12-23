@@ -3,7 +3,7 @@
 use crate::pgn::{parse_pgn, Game, PgnError};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Opening {
     pub eco: String,
     pub name: String,

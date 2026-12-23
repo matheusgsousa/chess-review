@@ -1,13 +1,15 @@
 use chess_review_core::analyses::AnalysisRegistry;
 use chess_review_core::book::OpeningBook;
-use chess_review_core::chesscom::HttpSource;
+use chess_review_core::chesscom::{HttpSource, SyncRange, SyncReport};
 use chess_review_core::data_dir::prepare_db;
 use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
-use chess_review_core::service::{AppService, ReviewPayload, Settings};
-use chess_review_core::store::{GameRow, ImportReport, Store};
+use chess_review_core::service::{AppService, GameRow, ReviewPayload, Settings};
+use chess_review_core::store::{ImportReport, Store};
 use chess_review_core::updater::{self, PackageKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::path::BaseDirectory;
 use tauri::utils::config::BundleType;
@@ -20,8 +22,21 @@ const STOP_ANALYSES_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct AppState {
     db_path: PathBuf,
-    book: OpeningBook,
+    book: Arc<OpeningBook>,
     analyses: AnalysisRegistry,
+    sync_lock: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+struct SyncGuard<'a> {
+    lock: &'a Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl Drop for SyncGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.lock.lock() {
+            *guard = None;
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -92,21 +107,11 @@ fn resolve_with_source(app: &AppHandle, configured: &str) -> (Option<PathBuf>, S
     }
 }
 
-fn current_year_month() -> (u16, u8) {
-    let secs = SystemTime::now()
+fn current_unix_secs() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs() as i64;
-    let days = secs.div_euclid(86_400) + 719_468;
-    let era = days.div_euclid(146_097);
-    let doe = days.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year as u16, m as u8)
+        .as_secs() as i64
 }
 
 fn open_store(path: &Path) -> Result<Store, String> {
@@ -114,41 +119,91 @@ fn open_store(path: &Path) -> Result<Store, String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn sync_games(state: State<'_, AppState>) -> Result<ImportReport, String> {
+async fn sync_games(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    range: SyncRange,
+) -> Result<SyncReport, String> {
+    let cancel = {
+        let mut guard = state
+            .sync_lock
+            .lock()
+            .map_err(|_| "erro interno ao sincronizar".to_string())?;
+        if guard.is_some() {
+            return Err("sincronização já em andamento".to_string());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        *guard = Some(flag.clone());
+        flag
+    };
+    let _guard = SyncGuard {
+        lock: &state.sync_lock,
+    };
+
     let db_path = state.db_path.clone();
-    let today = current_year_month();
+    let now = current_unix_secs();
     tauri::async_runtime::spawn_blocking(move || {
         let store = open_store(&db_path)?;
         let book = OpeningBook::empty();
         let svc = AppService::new(&store, &book);
         let source = HttpSource::new("chess-review-desktop");
-        svc.sync_games(&source, today).map_err(|e| e.to_string())
+        svc.sync_games(&source, range, now, &cancel, |progress| {
+            let _ = app.emit("sync-progress", progress);
+        })
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("erro interno ao sincronizar: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn import_pgn(state: State<'_, AppState>, text: String) -> Result<ImportReport, String> {
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.import_pgn(&text).map_err(|e| e.to_string())
+fn cancel_sync(state: State<'_, AppState>) {
+    if let Ok(guard) = state.sync_lock.lock() {
+        if let Some(flag) = guard.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn import_pgn_file(state: State<'_, AppState>, path: String) -> Result<ImportReport, String> {
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("não foi possível ler o arquivo PGN: {e}"))?;
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.import_pgn(&text).map_err(|e| e.to_string())
+async fn import_pgn(state: State<'_, AppState>, text: String) -> Result<ImportReport, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.import_pgn(&text).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao importar PGN: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn list_games(state: State<'_, AppState>) -> Result<Vec<GameRow>, String> {
-    let store = open_store(&state.db_path)?;
-    let svc = AppService::new(&store, &state.book);
-    svc.list_games().map_err(|e| e.to_string())
+async fn import_pgn_file(state: State<'_, AppState>, path: String) -> Result<ImportReport, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("não foi possível ler o arquivo PGN: {e}"))?;
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.import_pgn(&text).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao importar arquivo PGN: {e}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn list_games(state: State<'_, AppState>) -> Result<Vec<GameRow>, String> {
+    let db_path = state.db_path.clone();
+    let book = state.book.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&db_path)?;
+        let svc = AppService::new(&store, &book);
+        svc.list_games().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("erro interno ao listar partidas: {e}"))?
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -389,13 +444,15 @@ pub fn run() {
             }
             app.manage(AppState {
                 db_path: db.path,
-                book: OpeningBook::embedded(),
+                book: Arc::new(OpeningBook::embedded()),
                 analyses: AnalysisRegistry::default(),
+                sync_lock: Mutex::new(None),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             sync_games,
+            cancel_sync,
             import_pgn,
             import_pgn_file,
             list_games,

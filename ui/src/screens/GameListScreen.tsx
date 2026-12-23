@@ -1,90 +1,140 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import {
-  getSettings,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+import {
   importPgn,
   importPgnFile,
   listGames,
   pickPgnFile,
-  syncGames,
   type GameRow,
 } from "../api/tauri";
+import { GamesFilters } from "../components/games/GamesFilters";
+import { GamesTable } from "../components/games/GamesTable";
 import { Icon } from "../components/ui/Icon";
-import { errorMessage, formatDate, formatTimeControl } from "../lib/format";
+import { errorMessage } from "../lib/format";
+import {
+  countGames,
+  defaultGamesFilters,
+  filterAvailability,
+  filterGames,
+  formatCounters,
+  type GamesFilterState,
+} from "../lib/games";
+import { formatSkippedNotice, useSync } from "../lib/sync";
+
+const PAGE_SIZE = 100;
 
 interface GameListScreenProps {
   onSelectGame: (gameId: number) => void;
   onOpenSettings: () => void;
+  filters?: GamesFilterState;
+  onFiltersChange?: (next: GamesFilterState) => void;
+  visibleCount?: number;
+  onShowMore?: () => void;
+  initialScrollTop?: number;
+  onScrollTopChange?: (top: number) => void;
 }
 
-/** Se as configurações não puderem ser lidas, a sincronização segue e relata o próprio erro. */
-async function hasNoUser(): Promise<boolean> {
-  try {
-    return (await getSettings()).chesscom_user.trim() === "";
-  } catch {
-    return false;
-  }
-}
-
-export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenProps) {
+export function GameListScreen({
+  onSelectGame,
+  onOpenSettings,
+  filters: controlledFilters,
+  onFiltersChange,
+  visibleCount: controlledVisibleCount,
+  onShowMore,
+  initialScrollTop = 0,
+  onScrollTopChange,
+}: GameListScreenProps) {
+  const sync = useSync();
   const [games, setGames] = useState<GameRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [needsUser, setNeedsUser] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localStatus, setLocalStatus] = useState<string | null>(null);
 
+  const [localFilters, setLocalFilters] = useState<GamesFilterState>(defaultGamesFilters);
+  const [localVisibleCount, setLocalVisibleCount] = useState(PAGE_SIZE);
+  const filters = controlledFilters ?? localFilters;
+  const setFilters = (next: GamesFilterState) => {
+    if (onFiltersChange) onFiltersChange(next);
+    else {
+      setLocalFilters(next);
+      setLocalVisibleCount(PAGE_SIZE);
+    }
+  };
+  const visibleCount = controlledVisibleCount ?? localVisibleCount;
+  const handleShowMore = () => {
+    if (onShowMore) onShowMore();
+    else setLocalVisibleCount((c) => c + PAGE_SIZE);
+  };
+
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const restoredScroll = useRef(false);
+
+  const [confirmFullSync, setConfirmFullSync] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [pgnText, setPgnText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  async function loadGames() {
-    const list = await listGames();
-    setGames(list);
-  }
-
-  async function handleSync(isInitial: boolean) {
-    setSyncing(true);
-    setError(null);
-    if (!isInitial) setStatus(null);
+  const loadGames = useCallback(async () => {
     try {
-      const noUser = await hasNoUser();
-      setNeedsUser(noUser);
-      if (!noUser) {
-        const report = await syncGames();
-        if (!isInitial || report.new_games > 0) {
-          setStatus(`${report.new_games} nova(s) partida(s) sincronizada(s).`);
-        }
-      }
+      const list = await listGames();
+      setGames(list);
     } catch (err) {
-      setError(`Não foi possível sincronizar com o chess.com: ${errorMessage(err)}`);
+      setLocalError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
     } finally {
-      try {
-        await loadGames();
-      } catch (err) {
-        setError(`Erro ao carregar partidas locais: ${errorMessage(err)}`);
-      }
-      setSyncing(false);
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void handleSync(true);
-  }, []);
+    void loadGames();
+  }, [loadGames, sync.gamesRevision]);
+
+  useEffect(() => {
+    if (!loading && !restoredScroll.current && scrollRef.current) {
+      scrollRef.current.scrollTop = initialScrollTop;
+      restoredScroll.current = true;
+    }
+  }, [loading, initialScrollTop]);
+
+  const availability = useMemo(() => filterAvailability(games), [games]);
+  const filtered = useMemo(() => filterGames(games, filters), [games, filters]);
+  const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const counters = useMemo(() => countGames(games, filtered), [games, filtered]);
+
+  function formatImportStatus(newGames: number, totalGames: number, variants: number, unreadable: number) {
+    const base = `${newGames} partida(s) importada(s) de ${totalGames}.`;
+    const skipped = formatSkippedNotice(variants, unreadable);
+    return skipped ? `${base} ${skipped}` : base;
+  }
 
   async function handleImportSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
-    setStatus(null);
+    setLocalError(null);
+    setLocalStatus(null);
+    sync.clearMessages();
     setImporting(true);
     try {
       const report = await importPgn(pgnText);
-      setStatus(`${report.new_games} partida(s) importada(s) de ${report.total_games}.`);
+      setLocalStatus(
+        formatImportStatus(
+          report.new_games,
+          report.total_games,
+          report.skipped_variants,
+          report.skipped_unreadable,
+        ),
+      );
       setPgnText("");
       setShowImport(false);
       await loadGames();
     } catch (err) {
-      setError(`Erro ao importar PGN: ${errorMessage(err)}`);
+      setLocalError(`Erro ao importar PGN: ${errorMessage(err)}`);
     } finally {
       setImporting(false);
     }
@@ -98,44 +148,77 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
   }
 
   async function handlePickPgnFile() {
-    setError(null);
-    setStatus(null);
+    setLocalError(null);
+    setLocalStatus(null);
+    sync.clearMessages();
     setImporting(true);
     try {
       const path = await pickPgnFile();
       if (!path) return;
       const report = await importPgnFile(path);
-      setStatus(`${report.new_games} partida(s) importada(s) de ${report.total_games}.`);
+      setLocalStatus(
+        formatImportStatus(
+          report.new_games,
+          report.total_games,
+          report.skipped_variants,
+          report.skipped_unreadable,
+        ),
+      );
       setPgnText("");
       setShowImport(false);
       await loadGames();
     } catch (err) {
-      setError(`Erro ao importar arquivo PGN: ${errorMessage(err)}`);
+      setLocalError(`Erro ao importar arquivo PGN: ${errorMessage(err)}`);
     } finally {
       setImporting(false);
     }
   }
 
+  const error = localError ?? sync.error;
+  const status = localStatus ?? sync.status;
+
   return (
-    <section className="page scroll">
+    <section
+      ref={scrollRef}
+      className="page scroll"
+      onScroll={(e) => onScrollTopChange?.(e.currentTarget.scrollTop)}
+    >
       <header className="page__header">
-        <h1 className="page__title">Partidas</h1>
+        <div>
+          <h1 className="page__title">Partidas</h1>
+          {!loading && games.length > 0 && (
+            <div className="page__subtitle">{formatCounters(counters)}</div>
+          )}
+        </div>
         <div className="page__actions">
           <button
             type="button"
             className="btn btn--primary"
-            onClick={() => void handleSync(false)}
-            disabled={syncing}
+            onClick={() => {
+              setLocalError(null);
+              setLocalStatus(null);
+              setConfirmFullSync(false);
+              sync.start("recent");
+            }}
+            disabled={sync.syncing}
           >
             <Icon name="sync" size={16} />
-            {syncing ? "Sincronizando..." : "Sincronizar"}
+            {sync.syncing ? "Sincronizando..." : "Sincronizar"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setConfirmFullSync(true)}
+            disabled={sync.syncing}
+          >
+            Buscar histórico completo
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => {
               setShowImport((v) => !v);
-              setError(null);
+              setLocalError(null);
             }}
           >
             <Icon name="import" size={16} />
@@ -143,6 +226,48 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
           </button>
         </div>
       </header>
+
+      {sync.syncing && (
+        <div role="status" className="banner banner--info banner--action">
+          <span>
+            {sync.progress
+              ? `Buscando ${sync.progress.month} · ${sync.progress.done} de ${sync.progress.total} meses · ${sync.progress.new_games} novas`
+              : "Sincronizando com o chess.com..."}
+          </span>
+          <button type="button" className="btn" onClick={() => void sync.cancel()}>
+            Cancelar
+          </button>
+        </div>
+      )}
+
+      {confirmFullSync && !sync.syncing && (
+        <div role="region" aria-label="Confirmar busca de histórico completo" className="banner banner--info banner--action">
+          <span>
+            Buscar todo o histórico do chess.com pode levar alguns minutos. Deseja continuar?
+          </span>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => {
+                setConfirmFullSync(false);
+                setLocalError(null);
+                setLocalStatus(null);
+                sync.start("full");
+              }}
+            >
+              Confirmar busca completa
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setConfirmFullSync(false)}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="banner banner--error">
@@ -155,7 +280,7 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
         </div>
       )}
 
-      {needsUser && (
+      {sync.needsUser && (
         <div className="banner banner--info banner--action">
           <span>
             Informe seu usuário do chess.com em Configurações para sincronizar
@@ -214,43 +339,29 @@ export function GameListScreen({ onSelectGame, onOpenSettings }: GameListScreenP
           Nenhuma partida salva ainda. Clique em Sincronizar ou Importar PGN.
         </p>
       ) : (
-        <ul className="card game-list">
-          {games.map((g) => (
-            <li key={g.id}>
-              <button type="button" className="game-row" onClick={() => onSelectGame(g.id)}>
-                <span className="players">
-                  <GamePlayer side="white" name={g.white} elo={g.white_elo} />
-                  <GamePlayer side="black" name={g.black} elo={g.black_elo} />
-                </span>
-                <span className="game-row__result num">{g.result}</span>
-                <span className="muted">{formatTimeControl(g.time_control)}</span>
-                <span className="muted num">{formatDate(g.date)}</span>
-                <span
-                  className={`status-chip ${g.analysed ? "status-chip--ok" : "status-chip--pending"}`}
-                >
-                  {g.analysed ? "Analisada" : "Não analisada"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <GamesFilters
+            value={filters}
+            availability={availability}
+            onChange={setFilters}
+          />
+          <div className="card card--table">
+            <GamesTable
+              games={visible}
+              onReview={onSelectGame}
+              onClearFilters={() => setFilters(defaultGamesFilters)}
+              onAnalysisFinished={() => void loadGames()}
+            />
+            {visible.length < filtered.length && (
+              <div className="table-footer">
+                <button type="button" className="btn" onClick={handleShowMore}>
+                  Mostrar mais
+                </button>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </section>
-  );
-}
-
-interface GamePlayerProps {
-  side: "white" | "black";
-  name: string;
-  elo: number | null;
-}
-
-function GamePlayer({ side, name, elo }: GamePlayerProps) {
-  return (
-    <span className="players__row">
-      <span className={`swatch swatch--${side}`} aria-hidden="true" />
-      <span className="players__name">{name}</span>
-      {elo !== null && <span className="players__rating">{elo}</span>}
-    </span>
   );
 }

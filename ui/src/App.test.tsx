@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,27 +18,36 @@ const settings: tauriApi.Settings = {
 function gameRow(id: number): tauriApi.GameRow {
   return {
     id,
-    key: `k${id}`,
     white: "JogadorA",
     black: `Oponente${id}`,
     white_elo: 1500,
     black_elo: 1490,
     result: "1-0",
     date: "2026.12.20",
-    link: null,
     time_control: "600",
-    analysed: false,
+    user_color: null,
+    user_result: null,
+    opening: null,
+    ply_count: 1,
+    analysis: { status: "none" },
   };
 }
 
 function reviewOf(id: number): tauriApi.ReviewPayload {
-  const { id: game_id, key: _key, ...game } = gameRow(id);
+  const {
+    id: game_id,
+    user_result: _ur,
+    ply_count: _pc,
+    analysis: _an,
+    ...game
+  } = gameRow(id);
   return {
     ...game,
     game_id,
-    user_color: null,
-    opening: null,
+    link: null,
+    analysed: false,
     initial_eval: null,
+    initial_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     pgn: "",
     accuracy_white: null,
     accuracy_black: null,
@@ -95,6 +104,7 @@ describe("App", () => {
       vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
       vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
       vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
     });
 
     it("abre em Partidas e leva às três telas, sem Dashboard", async () => {
@@ -238,6 +248,92 @@ describe("App", () => {
 
       expect(await screen.findByRole("alert")).toHaveTextContent("indisponível");
       expect(await find("Cancelar análise")).toBeInTheDocument();
+    });
+
+    it("voltar da Revisão não sincroniza de novo e mudar o usuário em Configurações dispara nova sincronização", async () => {
+      const user = userEvent.setup();
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorA" });
+      vi.mocked(tauriApi.listGames).mockResolvedValue([gameRow(7), gameRow(8)]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 2,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 1,
+        months_total: 1,
+        interrupted: null,
+      });
+      vi.mocked(tauriApi.saveSettings).mockResolvedValue();
+
+      render(<App />);
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
+
+      await user.click(await screen.findByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Partidas" },
+        ),
+      );
+      expect(await screen.findByRole("heading", { name: "Partidas" })).toBeInTheDocument();
+      expect(tauriApi.syncGames).toHaveBeenCalledTimes(1);
+
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Configurações" },
+        ),
+      );
+      const input = await screen.findByLabelText(/Usuário do chess\.com/i);
+      await user.clear(input);
+      await user.type(input, "JogadorB");
+      await user.click(screen.getByRole("button", { name: "Salvar configurações" }));
+
+      await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(2));
+    });
+
+    it("preserva filtros ao ir para Revisão e voltar para Partidas", async () => {
+      const user = userEvent.setup();
+      vi.mocked(tauriApi.getSettings).mockResolvedValue({ ...settings, chesscom_user: "JogadorA" });
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), user_color: "White", user_result: "win" },
+        { ...gameRow(8), white: "Outro", black: "JogadorA", user_color: "Black", user_result: "loss" },
+      ]);
+      vi.mocked(tauriApi.getReview).mockImplementation(async (id) => reviewOf(id));
+      vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.onAnalysisProgress).mockResolvedValue(() => {});
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 2,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 1,
+        months_total: 1,
+        interrupted: null,
+      });
+
+      render(<App />);
+      await screen.findByText(/Oponente7/);
+
+      const search = screen.getByPlaceholderText(/Buscar por oponente/i);
+      await user.type(search, "Oponente7");
+      expect(screen.queryByText("Outro")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /Oponente7/ }));
+      await screen.findAllByText(/Oponente7/);
+      await user.click(
+        within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole(
+          "button",
+          { name: "Partidas" },
+        ),
+      );
+
+      expect(await screen.findByPlaceholderText(/Buscar por oponente/i)).toHaveValue("Oponente7");
+      expect(screen.queryByText("Outro")).not.toBeInTheDocument();
     });
   });
 

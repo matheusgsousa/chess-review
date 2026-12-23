@@ -1,8 +1,9 @@
 //! Persistência local em SQLite: partidas (PGN), análises em cache e configurações.
 
 use crate::engine::Analysis;
-use crate::pgn::{parse_pgn, PgnError};
+use crate::pgn::{read_games, PgnError};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -15,32 +16,48 @@ pub enum StoreError {
     Pgn(#[from] PgnError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct GameRow {
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummaryOutput {
+    pub ply_count: Option<u32>,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub analysed_positions: u32,
+    pub accuracy_white: Option<f32>,
+    pub accuracy_black: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameSummaryRow {
     pub id: i64,
-    pub key: String,
     pub white: String,
     pub black: String,
     pub white_elo: Option<u32>,
     pub black_elo: Option<u32>,
     pub result: String,
     pub date: Option<String>,
-    pub link: Option<String>,
     pub time_control: Option<String>,
-    pub analysed: bool,
+    pub ply_count: Option<u32>,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub analysed_positions: u32,
+    pub accuracy_white: Option<f32>,
+    pub accuracy_black: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImportReport {
     pub new_games: usize,
     pub total_games: usize,
+    pub skipped_variants: usize,
+    pub skipped_unreadable: usize,
 }
 
 pub struct Store {
     conn: Connection,
 }
 
-const MIGRATIONS: &[&str] = &["CREATE TABLE games (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE games (
         id INTEGER PRIMARY KEY,
         key TEXT NOT NULL UNIQUE,
         white TEXT NOT NULL, black TEXT NOT NULL,
@@ -52,7 +69,38 @@ const MIGRATIONS: &[&str] = &["CREATE TABLE games (
         game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
         evals_json TEXT NOT NULL
      );
-     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);"];
+     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    "CREATE TABLE game_summaries (
+        game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        ply_count INTEGER,
+        eco TEXT,
+        opening TEXT,
+        analysed_positions INTEGER NOT NULL,
+        accuracy_white REAL,
+        accuracy_black REAL,
+        CHECK ((eco IS NULL) = (opening IS NULL)),
+        CHECK ((accuracy_white IS NULL) = (accuracy_black IS NULL))
+    );
+    CREATE TRIGGER analyses_inserted AFTER INSERT ON analyses BEGIN
+        DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+    END;
+    CREATE TRIGGER analyses_updated AFTER UPDATE ON analyses BEGIN
+        DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+    END;
+    CREATE TABLE sync_months (
+        username TEXT NOT NULL,
+        month TEXT NOT NULL
+            CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(month, 6) BETWEEN '01' AND '12'),
+        synced_at INTEGER NOT NULL,
+        PRIMARY KEY (username, month)
+    );
+    DELETE FROM analyses WHERE game_id IN (
+        SELECT id FROM games
+         WHERE instr(pgn, '[FEN \"') > 0
+           AND instr(pgn, '[FEN \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq ') = 0
+    );",
+];
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -90,25 +138,92 @@ impl Store {
         Ok(n > 0)
     }
 
-    pub fn list_games(&self) -> Result<Vec<GameRow>, StoreError> {
+    /// Preenche até `limit` resumos ausentes ou com versão diferente em uma transação `IMMEDIATE`.
+    pub fn populate_summaries_batch(
+        &self,
+        version: u32,
+        limit: usize,
+        compute: impl Fn(&str, Option<&str>) -> SummaryOutput,
+    ) -> Result<usize, StoreError> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<usize, StoreError> {
+            let mut stmt = self.conn.prepare(
+                "SELECT g.id, g.pgn, a.evals_json
+                   FROM games g
+                   LEFT JOIN analyses a ON a.game_id = g.id
+                   LEFT JOIN game_summaries s ON s.game_id = g.id
+                  WHERE s.game_id IS NULL OR s.version != ?1
+                  ORDER BY g.id
+                  LIMIT ?2",
+            )?;
+            let pending: Vec<(i64, String, Option<String>)> = stmt
+                .query_map(params![version, limit as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            drop(stmt);
+
+            if pending.is_empty() {
+                return Ok(0);
+            }
+
+            let mut insert = self.conn.prepare(
+                "INSERT OR REPLACE INTO game_summaries
+                    (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for (game_id, pgn, evals_json) in &pending {
+                let s = compute(pgn, evals_json.as_deref());
+                insert.execute(params![
+                    game_id,
+                    version,
+                    s.ply_count,
+                    s.eco,
+                    s.opening,
+                    s.analysed_positions,
+                    s.accuracy_white,
+                    s.accuracy_black,
+                ])?;
+            }
+            Ok(pending.len())
+        })();
+
+        match res {
+            Ok(n) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(n)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
+
+    pub fn list_game_summaries(&self) -> Result<Vec<GameSummaryRow>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT g.id, g.key, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.link, g.time_control,
-                    EXISTS(SELECT 1 FROM analyses a WHERE a.game_id = g.id)
-             FROM games g ORDER BY g.date DESC, g.id DESC",
+            "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.time_control,
+                    s.ply_count, s.eco, s.opening, s.analysed_positions, s.accuracy_white, s.accuracy_black
+               FROM games g
+               JOIN game_summaries s ON s.game_id = g.id
+              ORDER BY g.date DESC, g.id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
-            Ok(GameRow {
+            Ok(GameSummaryRow {
                 id: r.get(0)?,
-                key: r.get(1)?,
-                white: r.get(2)?,
-                black: r.get(3)?,
-                white_elo: r.get(4)?,
-                black_elo: r.get(5)?,
-                result: r.get(6)?,
-                date: r.get(7)?,
-                link: r.get(8)?,
-                time_control: r.get(9)?,
-                analysed: r.get(10)?,
+                white: r.get(1)?,
+                black: r.get(2)?,
+                white_elo: r.get(3)?,
+                black_elo: r.get(4)?,
+                result: r.get(5)?,
+                date: r.get(6)?,
+                time_control: r.get(7)?,
+                ply_count: r.get(8)?,
+                eco: r.get(9)?,
+                opening: r.get(10)?,
+                analysed_positions: r.get(11)?,
+                accuracy_white: r.get(12)?,
+                accuracy_black: r.get(13)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -187,57 +302,117 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn synced_months(&self, username: &str) -> Result<HashSet<String>, StoreError> {
+        let user = username.trim().to_lowercase();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT month FROM sync_months WHERE username = ?1")?;
+        let rows = stmt
+            .query_map([user], |r| r.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Grava todas as partidas de um mês (e, se fechado, marca em `sync_months`) em uma transação `IMMEDIATE`.
+    pub fn save_month_games(
+        &self,
+        username: &str,
+        month: &str,
+        closed_synced_at: Option<i64>,
+        games: &[(String, crate::pgn::Headers, String)],
+    ) -> Result<usize, StoreError> {
+        let user = username.trim().to_lowercase();
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<usize, StoreError> {
+            let mut new_games = 0usize;
+            {
+                let mut stmt = self.conn.prepare(
+                    "INSERT OR IGNORE INTO games
+                        (key, white, black, white_elo, black_elo, result, date, link, time_control, pgn)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                )?;
+                for (key, h, pgn) in games {
+                    let n = stmt.execute(params![
+                        key,
+                        h.white,
+                        h.black,
+                        h.white_elo,
+                        h.black_elo,
+                        h.result,
+                        h.date,
+                        h.link,
+                        h.time_control,
+                        pgn
+                    ])?;
+                    if n > 0 {
+                        new_games += 1;
+                    }
+                }
+            }
+            if let Some(synced_at) = closed_synced_at {
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO sync_months (username, month, synced_at) VALUES (?1, ?2, ?3)",
+                    params![user, month, synced_at],
+                )?;
+            }
+            Ok(new_games)
+        })();
+        match res {
+            Ok(n) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(n)
+            }
+            Err(err) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(err)
+            }
+        }
+    }
 }
 
-/// Importa um texto PGN (uma ou várias partidas). Tudo ou nada: PGN inválido não grava nada.
+/// Importa um texto PGN (uma ou várias partidas), pulando variantes e PGNs ilegíveis.
+/// Se nenhuma partida for legível, retorna erro sem gravar nada.
 pub fn import_pgn(store: &Store, text: &str) -> Result<ImportReport, StoreError> {
-    let games = parse_pgn(text)?;
-    let mut report = ImportReport {
-        new_games: 0,
-        total_games: games.len(),
-    };
-    let chunks = split_raw_games(text);
-    for (i, game) in games.iter().enumerate() {
-        let raw = chunks.get(i).map(String::as_str).unwrap_or(text);
-        let key = game
-            .headers
-            .link
-            .clone()
-            .unwrap_or_else(|| format!("pgn:{:016x}", fnv1a(raw.trim())));
-        if store.insert_game_if_new(&key, &game.headers, raw.trim())? {
-            report.new_games += 1;
+    let raw_games = read_games(text);
+    if raw_games.is_empty() {
+        return Err(StoreError::Pgn(PgnError::Empty));
+    }
+    let mut report = ImportReport::default();
+    let mut first_error: Option<PgnError> = None;
+    for raw in raw_games {
+        match raw.game {
+            Ok(game) => {
+                report.total_games += 1;
+                let trimmed = raw.text.trim();
+                let key = game
+                    .headers
+                    .link
+                    .clone()
+                    .unwrap_or_else(|| format!("pgn:{:016x}", fnv1a(trimmed)));
+                if store.insert_game_if_new(&key, &game.headers, trimmed)? {
+                    report.new_games += 1;
+                }
+            }
+            Err(err) => {
+                if matches!(err, PgnError::UnsupportedVariant { .. }) {
+                    report.skipped_variants += 1;
+                } else {
+                    report.skipped_unreadable += 1;
+                }
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
         }
+    }
+    if report.total_games == 0 {
+        return Err(StoreError::Pgn(first_error.unwrap_or(PgnError::Empty)));
     }
     Ok(report)
 }
 
-/// Separa o texto em blocos por partida (mesma regra de `parse_pgn`: cabeçalho após movimentos inicia outra).
-fn split_raw_games(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut in_headers = false;
-    for line in text.lines() {
-        let t = line.trim();
-        let is_tag = t.starts_with('[') && t.ends_with(']');
-        if is_tag && !in_headers {
-            out.push(String::new());
-        }
-        if !is_tag && !t.is_empty() {
-            in_headers = false;
-        } else if is_tag {
-            in_headers = true;
-        }
-        if out.is_empty() && !t.is_empty() {
-            out.push(String::new());
-        }
-        if let Some(cur) = out.last_mut() {
-            cur.push_str(line);
-            cur.push('\n');
-        }
-    }
-    out
-}
-
-fn fnv1a(s: &str) -> u64 {
+pub(crate) fn fnv1a(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     })

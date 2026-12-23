@@ -38,6 +38,8 @@ describe("posição até o lance N", () => {
       advantage: 0,
     });
     expect(positionAt([], 0).fen).toBe(INITIAL_FEN);
+    const customFen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1";
+    expect(positionAt([], 0, customFen).fen).toBe(customFen);
   });
 
   it("guarda as peças que cada lado capturou e a vantagem das brancas", () => {
