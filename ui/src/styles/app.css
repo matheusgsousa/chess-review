@@ -534,6 +534,11 @@ input[type="file"]::file-selector-button {
   color: var(--color-text-muted);
 }
 
+.segmented-field__reason {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
 .segmented {
   display: flex;
   gap: 2px;

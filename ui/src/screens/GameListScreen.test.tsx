@@ -507,4 +507,37 @@ describe("GameListScreen", () => {
     expect(await screen.findByText("Oponente7")).toBeInTheDocument();
     expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
   });
+
+  it("exibe localStatus e sync.status e localError e sync.error de forma independente", async () => {
+    const user = userEvent.setup();
+    let finishSync!: (r: tauriApi.SyncReport) => void;
+    vi.mocked(tauriApi.syncGames).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSync = resolve;
+        }),
+    );
+    vi.mocked(tauriApi.importPgn).mockRejectedValue("PGN inválido");
+    vi.mocked(tauriApi.listGames).mockResolvedValue([row({ id: 7 })]);
+
+    renderScreen();
+    await screen.findByText("Oponente7");
+
+    // Dispara importação com erro local enquanto sync ainda está em curso.
+    await user.click(screen.getByRole("button", { name: "Importar PGN" }));
+    await user.type(screen.getByLabelText(/Cole o PGN/), "1. e4 *");
+    await user.click(screen.getByRole("button", { name: "Confirmar importação" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("PGN inválido");
+
+    // Sync termina com status próprio: ambos devem ficar visíveis.
+    await act(async () => {
+      finishSync(syncReport(2, 2));
+    });
+
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.some((a) => a.textContent?.includes("PGN inválido"))).toBe(true);
+    const statuses = screen.getAllByRole("status");
+    expect(statuses.some((s) => s.textContent?.includes("2 nova(s) partida(s) sincronizada(s)."))).toBe(true);
+  });
 });

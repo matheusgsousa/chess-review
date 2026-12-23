@@ -665,5 +665,68 @@ describe("App", () => {
       await userEvent.clear(search);
       expect(await screen.findByRole("button", { name: /Revisar/ })).toBeInTheDocument();
     });
+
+    it("E exibe o motivo do filtro desabilitado em texto visível ligado por aria-describedby", async () => {
+      vi.mocked(tauriApi.listGames).mockResolvedValue([
+        { ...gameRow(7), user_color: null, user_result: null },
+      ]);
+
+      render(<App />);
+      await screen.findByText("Oponente7");
+
+      const reasons = screen.getAllByText(/Nenhuma partida com o usuário configurado/);
+      expect(reasons.length).toBeGreaterThan(0);
+
+      const group = screen.getByRole("group", { name: "Cor" });
+      const describedBy = group.getAttribute("aria-describedby");
+      expect(describedBy).toBeTruthy();
+      expect(document.getElementById(describedBy!)).toHaveTextContent(
+        /Nenhuma partida com o usuário configurado/,
+      );
+    });
+
+    it("H preserva Mostrar mais (> 100 linhas) e scrollTop ao ir à Revisão e voltar", async () => {
+      vi.mocked(tauriApi.listGames).mockResolvedValue(
+        Array.from({ length: 150 }, (_, i) => gameRow(i + 1)),
+      );
+      vi.mocked(tauriApi.getReview).mockRejectedValue("sem revisão");
+
+      const { container } = render(<App />);
+      await userEvent.click(await screen.findByRole("button", { name: "Mostrar mais" }));
+
+      const page = () => container.querySelector(".page")!;
+      act(() => {
+        page().scrollTop = 700;
+        page().dispatchEvent(new Event("scroll"));
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: /Oponente150/ }));
+      await userEvent.click(
+        within(screen.getByRole("navigation")).getByRole("button", { name: "Partidas" }),
+      );
+
+      expect(await screen.findByRole("button", { name: /Oponente150/ })).toBeInTheDocument();
+      expect(page().scrollTop).toBe(700);
+    });
+
+    it("I cancelar sincronização antes do primeiro mês não vira alerta de erro", async () => {
+      vi.mocked(tauriApi.syncGames).mockResolvedValue({
+        new_games: 0,
+        total_games: 0,
+        skipped_variants: 0,
+        skipped_unreadable: 0,
+        months_done: 0,
+        months_total: 1,
+        interrupted: { kind: "cancelled" },
+      });
+
+      render(<App />);
+      await screen.findByText("Oponente7");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Sincronizar" })).toBeEnabled(),
+      );
+
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 });

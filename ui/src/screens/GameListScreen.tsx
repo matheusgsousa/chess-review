@@ -195,8 +195,7 @@ export function GameListScreen({
     }
   }
 
-  const error = localError ?? loadError ?? analysis.lastError ?? sync.error;
-  const status = localStatus ?? sync.status;
+  const localOrAnalysisError = localError ?? loadError ?? analysis.lastError;
 
   return (
     <section
@@ -338,14 +337,24 @@ export function GameListScreen({
         onCancelAll={() => void analysis.cancelAll()}
       />
 
-      {error && (
+      {localOrAnalysisError && (
         <div role="alert" className="banner banner--error">
-          {error}
+          {localOrAnalysisError}
         </div>
       )}
-      {status && (
+      {sync.error && sync.error !== localOrAnalysisError && (
+        <div role="alert" className="banner banner--error">
+          {sync.error}
+        </div>
+      )}
+      {localStatus && (
         <div role="status" className="banner banner--info">
-          {status}
+          {localStatus}
+        </div>
+      )}
+      {sync.status && sync.status !== localStatus && (
+        <div role="status" className="banner banner--info">
+          {sync.status}
         </div>
       )}
 
