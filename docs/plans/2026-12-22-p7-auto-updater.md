@@ -2,7 +2,7 @@
 
 - **Spec:** [2026-12-22-p7-auto-updater.md](../specs/2026-12-22-p7-auto-updater.md)
 - **Branch:** `feat/auto-updater`, criada da `main` do repositório novo
-- **Status:** Em implementação (sinal dado em 2026-12-22)
+- **Status:** Concluído em 2026-12-23, com itens [não verificados em uso real](#não-verificado-em-uso-real)
 
 **Cuidados:** nunca rodar `npm` em `ui/` nem tocar em `ui/package-lock.json`. Nunca ler nem imprimir a chave privada. Cada fatia termina com a suíte verde, commit e push.
 
@@ -96,9 +96,24 @@ Depois das fatias: QA → Docs Agent (README, CHANGELOG) → Ops Agent → Revie
 
 ## Fase 7 — Prova do botão com a `v0.2.1`
 
-1. [ ] Manter a `0.2.0` pública instalada no Windows e, no Linux, o AppImage da `0.2.0`. Ter também o portátil e o pacote Arch da `0.2.0`.
-2. [ ] Subir as cinco versões para `0.2.1` com entrada no CHANGELOG, pelo fluxo curto de PR, e publicar a tag `v0.2.1`.
-3. [ ] Repetir a conferência anônima com `TAG="v0.2.1"`.
-4. [ ] **Usuário:** executar os critérios 8, 9 e 10. O critério 9 consome a atualização do Windows; para repetir o teste, reinstalar a `0.2.0`.
-5. [ ] Se falhar, corrigir em uma versão seguinte. Quem estiver em uma versão com updater quebrado precisará de instalação manual.
-6. [ ] Spec `Implementada` e plano `Concluído`.
+1. Preparar as instalações da `0.2.0` pública:
+   - [x] Windows, pelo instalador;
+   - [ ] AppImage no Linux, portátil e pacote Arch.
+2. [x] Subir as cinco versões para `0.2.1` com entrada no CHANGELOG, pelo fluxo curto de PR, e publicar a tag `v0.2.1`.
+3. [x] Repetir a conferência anônima com `TAG="v0.2.1"`.
+4. **Usuário:** executar os critérios 8, 9 e 10. O critério 9 consome a atualização do Windows; para repetir o teste, reinstalar a `0.2.0`.
+   - [x] Critério 8 no Windows instalado: atualização pelo botão, da `0.2.0` para a `0.2.1`.
+   - [ ] Critério 8 no AppImage, no portátil e no pacote Arch.
+   - [ ] Critério 9.
+   - [ ] Critério 10.
+5. Se falhar (não ocorreu no Windows instalado), corrigir em uma versão seguinte. Quem estiver em uma versão com updater quebrado precisará de instalação manual.
+6. [x] Spec `Implementada` e plano `Concluído`.
+
+## Não verificado em uso real
+
+Os itens abertos acima ficam sem prova no app. Nenhum relato os cobre:
+
+- aviso com análise em andamento (critério 9);
+- AppImage, inclusive em pasta sem escrita (critérios 8 e 10);
+- portátil e pacote Arch (critério 8);
+- script local do Windows (critério 11, Fatia 5, item 5).

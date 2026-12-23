@@ -9,7 +9,7 @@ Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplo
 | [Design geral e MVP (P1 a P5)](2026-12-21-chess-review-design.md) | Aprovada |
 | [P5: UI e camada de aplicação](2026-12-22-p5-tauri-ui.md) | Implementada |
 | [P6: Releases plug-and-play](2026-12-22-p6-plug-and-play-releases.md) | Implementada |
-| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Em implementação |
+| [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Implementada, com itens não verificados em uso real |
 
 ## Template obrigatório de Spec
 
