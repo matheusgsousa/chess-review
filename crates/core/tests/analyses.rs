@@ -632,3 +632,143 @@ fn ritmo_medido_vale_para_mesma_profundidade_e_threads_e_invalida_ao_mudar() {
     svc.save_settings(&settings).unwrap();
     assert_eq!(rig.queue.snapshot().ms_per_position, pace);
 }
+
+#[test]
+#[ignore = "requer Stockfish instalado no ambiente (/usr/games/stockfish)"]
+fn lote_prioridade_cancelamento_e_retomada_com_stockfish_real() {
+    use chess_review_core::engine::{resolve_engine_path, EngineOptions, UciEngine};
+    use chess_review_core::service::Settings;
+
+    let engine_path = resolve_engine_path("", &[PathBuf::from("/usr/games/stockfish")])
+        .expect("Stockfish não encontrado no ambiente");
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("real.db");
+    let store = Store::open(&db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.save_settings(&Settings {
+        stockfish_path: engine_path.display().to_string(),
+        depth: 5,
+        threads: 1,
+        hash_mb: 16,
+        chesscom_user: "JogadorA".to_string(),
+    })
+    .unwrap();
+
+    for n in 1..=4 {
+        let pgn = format!(
+            "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"*\"]\n[Link \"https://exemplo.test/real/{n}\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 *\n"
+        );
+        svc.import_pgn(&pgn).unwrap();
+    }
+
+    struct TrackedEngine {
+        inner: UciEngine,
+        engines: Arc<Engines>,
+    }
+    impl Engine for TrackedEngine {
+        fn analyse(&mut self, fen: &str, limit: Limit) -> Result<Analysis, EngineError> {
+            self.inner.analyse(fen, limit)
+        }
+    }
+    impl Drop for TrackedEngine {
+        fn drop(&mut self) {
+            self.engines.open.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    let engines = Arc::new(Engines::default());
+    let (events_tx, events_rx) = channel();
+    let factory = {
+        let engines = engines.clone();
+        let path = engine_path.clone();
+        Box::new(move |settings: &Settings| {
+            let open = engines.open.fetch_add(1, Ordering::SeqCst) + 1;
+            engines.max_open.fetch_max(open, Ordering::SeqCst);
+            engines.opened.fetch_add(1, Ordering::SeqCst);
+            let inner = UciEngine::spawn(
+                &path,
+                EngineOptions {
+                    threads: settings.threads,
+                    hash_mb: settings.hash_mb,
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(Box::new(TrackedEngine {
+                inner,
+                engines: engines.clone(),
+            }) as Box<dyn Engine>)
+        })
+    };
+
+    let queue = AnalysisQueue::start(db_path.clone(), factory, move |ev| {
+        let _ = events_tx.send(ev);
+    });
+
+    // 1) Enfileira lote [1, 2, 3], espera progresso na partida 1, pede 4 como individual e cancela 3.
+    queue.enqueue(&[1, 2, 3], false).unwrap();
+    loop {
+        match events_rx
+            .recv_timeout(LONG)
+            .expect("progresso da partida 1")
+        {
+            QueueEvent::Progress {
+                game_id: 1, done, ..
+            } if done >= 1 => break,
+            _ => {}
+        }
+    }
+    queue.enqueue(&[4], true).unwrap();
+    queue.cancel(3);
+
+    // Espera 4 terminar e 1 retomar; quando 2 iniciar, testa stop_all + allow_new.
+    let mut outcomes = Vec::new();
+    let mut paused_once = false;
+    loop {
+        match events_rx.recv_timeout(LONG).expect("evento da fila real") {
+            QueueEvent::Changed {
+                ended: Some(ended), ..
+            } => {
+                outcomes.push((ended.game_id, ended.outcome));
+                if outcomes
+                    .iter()
+                    .filter(|(_, o)| *o == Outcome::Finished)
+                    .count()
+                    == 3
+                {
+                    break;
+                }
+            }
+            QueueEvent::Progress {
+                game_id: 2, done, ..
+            } if done >= 1 && !paused_once => {
+                paused_once = true;
+                queue.stop_all(LONG).unwrap();
+                assert_eq!(engines.open.load(Ordering::SeqCst), 0);
+                queue.allow_new();
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(engines.max_open.load(Ordering::SeqCst), 1);
+    assert_eq!(engines.open.load(Ordering::SeqCst), 0);
+    assert!(outcomes.contains(&(3, Outcome::Cancelled)));
+    assert!(outcomes.contains(&(4, Outcome::Finished)));
+    assert!(outcomes.contains(&(1, Outcome::Finished)));
+    assert!(outcomes.contains(&(2, Outcome::Finished)));
+
+    let pos_4 = outcomes.iter().position(|(id, _)| *id == 4).unwrap();
+    let pos_1 = outcomes.iter().position(|(id, _)| *id == 1).unwrap();
+    assert!(
+        pos_4 < pos_1,
+        "individual 4 deveria terminar antes da retomada de 1"
+    );
+
+    let s = Store::open(&db_path).unwrap();
+    assert_eq!(s.get_analysis(1).unwrap().unwrap().len(), 9);
+    assert_eq!(s.get_analysis(2).unwrap().unwrap().len(), 9);
+    assert_eq!(s.get_analysis(4).unwrap().unwrap().len(), 9);
+}
