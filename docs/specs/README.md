@@ -12,7 +12,7 @@ Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplo
 | [P7: Atualização pelo app](2026-12-22-p7-auto-updater.md) | Implementada, com itens não verificados em uso real |
 | [Redesign: visão geral (P8 a P10)](2026-12-23-redesign-visao-geral.md) | Em implementação (P8 implementada, P9 em implementação) |
 | [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Implementada, com itens não verificados no app real |
-| [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Em implementação |
+| [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Em implementação (Parte A implementada; Parte B pendente) |
 
 ## Template obrigatório de Spec
 

@@ -38,14 +38,14 @@ O `src-tauri` não compila no container, por falta do `webkit2gtk`. Quem o compi
 - `ui/`: frontend React. Em `ui/src/`:
   - `api/tauri.ts`: único arquivo que fala com o Tauri.
   - `screens/`: Partidas, Revisão e Configurações.
-  - `components/`: `layout/` (barra lateral), `review/` (partes da Revisão) e `ui/` (peças, ícones e selo da classe).
-  - `lib/`: posição, formatos, classes dos lances (`moveClass.ts`) e a análise em andamento (`analysis.tsx`).
+  - `components/`: `games/` (partidas, filtros e tabela), `layout/` (barra lateral), `review/` (partes da Revisão) e `ui/` (peças, ícones, controle segmentado e selo da classe).
+  - `lib/`: posição, formatos, classes dos lances (`moveClass.ts`), filtros e contadores de partidas (`games.ts`), sincronização (`sync.tsx`) e a análise em andamento (`analysis.tsx`).
   - `styles/`: `tokens.css` (cores e medidas) e `app.css`.
   - `assets/pieces/`: peças em SVG e a licença delas.
 - `scripts/`: `release-assets.sh` (confere a tag, renomeia os pacotes e gera o `latest.json`), seus testes em `scripts/tests/` e o script do Windows, que só gera pacotes locais sem assinatura.
 - `packaging/arch/`: pacote Arch.
 - `.github/workflows/`: `ci.yml` (PR e `main`, sem secrets) e `release.yml` (tag `vX.Y.Z`).
-- `docs/`: specs, planos e decisões.
+- `docs/`: specs, planos, decisões e dicionário do banco ([docs/banco-de-dados.md](docs/banco-de-dados.md)).
 
 ## Guardrails de Segurança e Arquitetura
 
@@ -135,6 +135,7 @@ Skills instaladas globalmente pelo `agent-kit`. Acione a skill correspondente se
 ## Documentação
 
 - [docs/README.md](docs/README.md): índice
+- Banco de dados: [docs/banco-de-dados.md](docs/banco-de-dados.md)
 - Specs (SDD): [docs/specs/](docs/specs/README.md)
 - Planos: [docs/plans/](docs/plans/README.md)
 - Rascunhos, scratch e `handoff.md`: `.agent-workspace/` (ignorado pelo Git, nunca commitado)

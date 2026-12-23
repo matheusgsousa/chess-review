@@ -4,7 +4,7 @@ Revisão de partidas do chess.com com Stockfish (Tauri 2 + Rust + React). Veja [
 
 ## O que o app faz
 
-- **Partidas:** lista as partidas salvas. Sincroniza as do chess.com (mês atual e anterior) e importa PGN colado ou de um arquivo.
+- **Partidas:** lista as partidas salvas com resultado, jogadores, precisão, abertura, ritmo, data e status (Analisada, Parcial ou Não analisada), com filtros combinados (cor, resultado e status) e busca por oponente, abertura ou ECO. Sincroniza os últimos 90 dias no chess.com (ou o histórico completo, sob confirmação), com progresso, cancelamento e retomada sem rebuscar meses fechados, além de importar PGN colado ou de um arquivo. *(A análise em lote da `0.4.0` entra na Parte B da P9.)*
 - **Revisão:** mostra a partida lance a lance, com avaliação, precisão de cada lado, abertura, relógios e material capturado. O Stockfish analisa a partida quando você clica em **Analisar partida**, e o resultado fica salvo. Dá para trocar de tela durante a análise.
 - **Configurações:** motor, profundidade, threads, memória, usuário do chess.com, atualizações e licenças.
 
@@ -60,7 +60,7 @@ A `0.1.0` não tem o botão de atualização. É preciso instalar à mão, uma �
 - `scripts/`: preparação dos arquivos da Release (`release-assets.sh`, com testes em `scripts/tests/`) e geração local dos pacotes do Windows.
 - `packaging/arch/`: `PKGBUILD` e atalho do pacote Arch.
 - `.github/workflows/`: `ci.yml` (testes e build sem assinatura em cada PR) e `release.yml` (publicação).
-- `docs/`: specs, planos e decisões.
+- `docs/`: specs, planos, decisões e [dicionário do banco de dados](docs/banco-de-dados.md).
 
 ## Como testar no Linux (núcleo Rust e UI)
 
