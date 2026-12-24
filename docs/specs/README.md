@@ -14,7 +14,7 @@ Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplo
 | [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Implementada, com itens não verificados no app real |
 | [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Implementada |
 | [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Implementada |
-| [P11: Classificações especiais e Capivarada](2026-12-23-p11-classificacoes-especiais.md) | Draft |
+| [P11: Classificações especiais e Capivarada](2026-12-23-p11-classificacoes-especiais.md) | Em implementação |
 
 ## Template obrigatório de Spec
 

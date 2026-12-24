@@ -1,7 +1,7 @@
 # Plano: P11 — Classificações especiais e Capivarada (`0.6.0`)
 
 - **Spec:** [2026-12-23-p11-classificacoes-especiais.md](../specs/2026-12-23-p11-classificacoes-especiais.md)
-- **Status:** Aguardando aprovação
+- **Status:** Em andamento
 
 **Cuidados:**
 - Um teste por vez, Red → Green. Cada fatia termina com as suítes verdes, commit e push.

@@ -1,7 +1,7 @@
 # Spec: P11 — Classificações especiais e Capivarada
 
 - **Data:** 2026-12-23
-- **Status:** Draft
+- **Status:** Em implementação
 - **Plano:** [../plans/2026-12-23-p11-classificacoes-especiais.md](../plans/2026-12-23-p11-classificacoes-especiais.md)
 
 ## 1. Contexto
