@@ -774,3 +774,87 @@ fn lote_prioridade_cancelamento_e_retomada_com_stockfish_real() {
     assert_eq!(s.get_analysis(2).unwrap().unwrap().len(), 9);
     assert_eq!(s.get_analysis(4).unwrap().unwrap().len(), 9);
 }
+
+#[test]
+fn reanalyse_deletes_old_analysis_and_preempts_to_front_of_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("reanalyse.db");
+    let store = Store::open(&db_path).unwrap();
+    chess_review_core::store::import_pgn(
+        &store,
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Link \"https://chess.com/g/1\"]\n\n1. e4 *\n",
+    )
+    .unwrap();
+    chess_review_core::store::import_pgn(
+        &store,
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Link \"https://chess.com/g/2\"]\n\n1. d4 *\n",
+    )
+    .unwrap();
+    // Análise antiga da partida 1 (2 posições, sem second_score).
+    let old = vec![
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e2e4".into(),
+            pv: vec![],
+            depth: 10,
+            second_score: None,
+            second_uci: None,
+        },
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e7e5".into(),
+            pv: vec![],
+            depth: 10,
+            second_score: None,
+            second_uci: None,
+        },
+    ];
+    store.save_analysis(1, &old).unwrap();
+
+    let (tx, rx) = channel();
+    let (started_tx, started_rx) = channel();
+    let queue = AnalysisQueue::start(
+        db_path.clone(),
+        Box::new(move |_| {
+            struct MultiPv2Engine(Sender<()>);
+            impl Engine for MultiPv2Engine {
+                fn analyse(&mut self, _fen: &str, _limit: Limit) -> Result<Analysis, EngineError> {
+                    let _ = self.0.send(());
+                    std::thread::sleep(Duration::from_millis(30));
+                    Ok(Analysis {
+                        score: Score::Cp(42),
+                        best_uci: "e2e4".into(),
+                        pv: vec!["e2e4".into()],
+                        depth: 18,
+                        second_score: Some(Score::Cp(10)),
+                        second_uci: Some("d2d4".into()),
+                    })
+                }
+            }
+            Ok(Box::new(MultiPv2Engine(started_tx.clone())))
+        }),
+        move |ev| {
+            if let QueueEvent::Changed {
+                ended: Some(ended), ..
+            } = ev
+            {
+                let _ = tx.send(ended);
+            }
+        },
+    );
+
+    queue.enqueue(&[2], false).unwrap();
+    started_rx.recv_timeout(LONG).unwrap();
+    queue.reanalyse(1).unwrap();
+
+    let first = rx.recv_timeout(LONG).unwrap();
+    let second = rx.recv_timeout(LONG).unwrap();
+    assert_eq!(first.game_id, 1);
+    assert_eq!(first.outcome, Outcome::Finished);
+    assert_eq!(second.game_id, 2);
+    assert_eq!(second.outcome, Outcome::Finished);
+
+    let updated = store.get_analysis(1).unwrap().unwrap();
+    assert_eq!(updated.len(), 2);
+    assert_eq!(updated[0].second_score, Some(Score::Cp(10)));
+}

@@ -252,6 +252,11 @@ fn enqueue_analyses(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn reanalyse_game(state: State<'_, AppState>, game_id: i64) -> Result<(), String> {
+    state.analyses.reanalyse(game_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn cancel_analysis(state: State<'_, AppState>, game_id: i64) {
     state.analyses.cancel(game_id);
 }
@@ -501,6 +506,7 @@ pub fn run() {
             get_dashboard_stats,
             get_review,
             enqueue_analyses,
+            reanalyse_game,
             cancel_analysis,
             cancel_all_analyses,
             get_analysis_queue,

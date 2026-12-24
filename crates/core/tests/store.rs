@@ -398,7 +398,7 @@ fn list_game_summaries_orders_unknown_dates_after_known_dates() {
 fn migration_3_adds_move_counts_and_recalculates_from_v2() {
     use chess_review_core::service::SUMMARY_VERSION;
 
-    assert_eq!(SUMMARY_VERSION, 3);
+    assert_eq!(SUMMARY_VERSION, 4);
 
     // Banco vazio abre em user_version == 4.
     let dir = tempfile::tempdir().unwrap();

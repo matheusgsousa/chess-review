@@ -53,7 +53,7 @@ impl Default for Settings {
     }
 }
 
-pub const SUMMARY_VERSION: u32 = 3;
+pub const SUMMARY_VERSION: u32 = 4;
 const SUMMARY_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -83,12 +83,16 @@ pub struct AccuracyPoint {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct MoveCounts {
+    pub forced: u32,
     pub book: u32,
+    pub brilliant: u32,
+    pub great: u32,
     pub best: u32,
     pub excellent: u32,
     pub good: u32,
     pub inaccuracy: u32,
     pub mistake: u32,
+    pub miss: u32,
     pub blunder: u32,
 }
 
@@ -213,6 +217,7 @@ pub struct ReviewPayload {
     /// `None` se a partida não chega ao fim de nenhuma linha conhecida.
     pub opening: Option<Opening>,
     pub analysed: bool,
+    pub has_multipv: bool,
     pub accuracy_white: Option<f32>,
     pub accuracy_black: Option<f32>,
     /// Avaliação da posição inicial; `None` se a partida não foi analisada.
@@ -485,21 +490,29 @@ impl<'a> AppService<'a> {
                 acc_sum += acc as f64;
                 match color {
                     Color::White => {
+                        move_distribution.forced += row.white_forced.unwrap_or(0);
                         move_distribution.book += row.white_book.unwrap_or(0);
+                        move_distribution.brilliant += row.white_brilliant.unwrap_or(0);
+                        move_distribution.great += row.white_great.unwrap_or(0);
                         move_distribution.best += row.white_best.unwrap_or(0);
                         move_distribution.excellent += row.white_excellent.unwrap_or(0);
                         move_distribution.good += row.white_good.unwrap_or(0);
                         move_distribution.inaccuracy += row.white_inaccuracy.unwrap_or(0);
                         move_distribution.mistake += row.white_mistake.unwrap_or(0);
+                        move_distribution.miss += row.white_miss.unwrap_or(0);
                         move_distribution.blunder += row.white_blunder.unwrap_or(0);
                     }
                     Color::Black => {
+                        move_distribution.forced += row.black_forced.unwrap_or(0);
                         move_distribution.book += row.black_book.unwrap_or(0);
+                        move_distribution.brilliant += row.black_brilliant.unwrap_or(0);
+                        move_distribution.great += row.black_great.unwrap_or(0);
                         move_distribution.best += row.black_best.unwrap_or(0);
                         move_distribution.excellent += row.black_excellent.unwrap_or(0);
                         move_distribution.good += row.black_good.unwrap_or(0);
                         move_distribution.inaccuracy += row.black_inaccuracy.unwrap_or(0);
                         move_distribution.mistake += row.black_mistake.unwrap_or(0);
+                        move_distribution.miss += row.black_miss.unwrap_or(0);
                         move_distribution.blunder += row.black_blunder.unwrap_or(0);
                     }
                 }
@@ -705,6 +718,16 @@ impl<'a> AppService<'a> {
             })
             .collect();
 
+        let has_multipv = analysed
+            && evals.is_some_and(|e| {
+                e[..game.moves.len().min(e.len())]
+                    .iter()
+                    .any(|a| a.second_score.is_some())
+                    || game.moves.iter().all(|m| {
+                        position_of(&m.fen_before).is_some_and(|p| p.legal_moves().len() < 2)
+                    })
+            });
+
         Ok(ReviewPayload {
             game_id,
             white: game.headers.white.clone(),
@@ -718,6 +741,7 @@ impl<'a> AppService<'a> {
             time_control: game.headers.time_control.clone(),
             opening: self.book.opening_of(game),
             analysed,
+            has_multipv,
             accuracy_white,
             accuracy_black,
             initial_eval: position_evals[0],
@@ -798,20 +822,21 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
         if let Ok(review) = classify(&game, e, book) {
             out.accuracy_white = Some(review.accuracy_white);
             out.accuracy_black = Some(review.accuracy_black);
-            let mut wb = [0u32; 7];
-            let mut bb = [0u32; 7];
+            let mut wb = [0u32; 11];
+            let mut bb = [0u32; 11];
             for (mv, ply) in game.moves.iter().zip(&review.plies) {
                 let idx = match ply.class {
                     MoveClass::Book => 0,
-                    MoveClass::Best
-                    | MoveClass::Forced
-                    | MoveClass::Brilliant
-                    | MoveClass::Great => 1,
+                    MoveClass::Best => 1,
                     MoveClass::Excellent => 2,
                     MoveClass::Good => 3,
                     MoveClass::Inaccuracy => 4,
-                    MoveClass::Mistake | MoveClass::Miss => 5,
+                    MoveClass::Mistake => 5,
                     MoveClass::Blunder => 6,
+                    MoveClass::Brilliant => 7,
+                    MoveClass::Great => 8,
+                    MoveClass::Forced => 9,
+                    MoveClass::Miss => 10,
                 };
                 match mv.color {
                     Color::White => wb[idx] += 1,
@@ -825,6 +850,10 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
             out.white_inaccuracy = Some(wb[4]);
             out.white_mistake = Some(wb[5]);
             out.white_blunder = Some(wb[6]);
+            out.white_brilliant = Some(wb[7]);
+            out.white_great = Some(wb[8]);
+            out.white_forced = Some(wb[9]);
+            out.white_miss = Some(wb[10]);
             out.black_book = Some(bb[0]);
             out.black_best = Some(bb[1]);
             out.black_excellent = Some(bb[2]);
@@ -832,6 +861,10 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
             out.black_inaccuracy = Some(bb[4]);
             out.black_mistake = Some(bb[5]);
             out.black_blunder = Some(bb[6]);
+            out.black_brilliant = Some(bb[7]);
+            out.black_great = Some(bb[8]);
+            out.black_forced = Some(bb[9]);
+            out.black_miss = Some(bb[10]);
         }
     }
     out
