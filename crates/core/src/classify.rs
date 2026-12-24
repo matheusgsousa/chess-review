@@ -6,7 +6,7 @@
 
 use crate::book::OpeningBook;
 use crate::engine::{Analysis, Score};
-use crate::pgn::{Color, Game};
+use crate::pgn::{Color, Game, Ply};
 use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Color as SColor, Move, Position, Role, Square};
@@ -16,6 +16,17 @@ pub const EXCELLENT_MAX: f32 = 0.02;
 pub const GOOD_MAX: f32 = 0.05;
 pub const INACCURACY_MAX: f32 = 0.10;
 pub const MISTAKE_MAX: f32 = 0.20;
+
+/// Perda líquida, em pontos, a partir da qual entregar uma peça é sacrifício: a qualidade conta.
+const SACRIFICE_MIN_LOSS: i32 = 2;
+/// Pontos em peças (sem peões) de cada lado até os quais a posição é um final, mesmo com damas.
+const ENDGAME_MAX_PIECES: i32 = 13;
+/// Meia largura, em EP, da faixa em que a posição é igual, por Elo. 0,15 vale cerca de 1,1 peão;
+/// 0,20, cerca de 1,5.
+const EQUAL_BAND_BELOW_1400: f32 = 0.15;
+const EQUAL_BAND_BELOW_2000: f32 = 0.18;
+const EQUAL_BAND_FROM_2000: f32 = 0.20;
+const EQUAL_BAND_UNKNOWN_ELO: f32 = 0.17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MoveClass {
@@ -99,6 +110,13 @@ pub fn classify(
             .is_some_and(|p| p.legal_moves().len() == 1);
         let is_book = book.contains_fen(&ply.fen_after);
         let engine_approved = ply.uci == evals[i].best_uci || loss <= EXCELLENT_MAX;
+        // O que a posição valia sem o lance jogado: a 2ª linha, se ele é o melhor; senão, a melhor.
+        let ep_alternative = if ply.uci == evals[i].best_uci {
+            evals[i].second_score.map(expected_points)
+        } else {
+            Some(ep_before)
+        };
+        let only_good_move = is_only_good_move(ep_alternative, ep_after, player_elo);
         let not_getting_mated = !gets_mated(evals[i + 1].score, pos_after.as_ref());
 
         let class = if is_forced {
@@ -108,14 +126,18 @@ pub fn classify(
         } else if engine_approved
             && ep_after >= 0.45
             && not_getting_mated
-            && ep_before <= brilliant_ep_cap(player_elo)
-            && pos_before
-                .as_ref()
-                .is_some_and(|p| material_diff(p, ply.color) < 6)
+            && ep_alternative.unwrap_or(ep_before) <= brilliant_ep_cap(player_elo)
+            && pos_before.as_ref().is_some_and(|p| {
+                material_diff(p, ply.color) < 6 && (only_good_move || !is_endgame(p))
+            })
             && is_piece_sacrifice(pos_before.as_ref(), pos_after.as_ref(), &ply.uci)
         {
             MoveClass::Brilliant
-        } else if engine_approved && is_great_move(evals[i].second_score, ep_after, player_elo) {
+        } else if engine_approved
+            && only_good_move
+            && !is_simple_recapture(game, i)
+            && !pos_after.as_ref().is_some_and(|p| p.is_checkmate())
+        {
             MoveClass::Great
         } else if ply.uci == evals[i].best_uci || loss == 0.0 {
             MoveClass::Best
@@ -207,12 +229,66 @@ fn great_min_gap(elo: Option<u32>) -> f32 {
     }
 }
 
-fn is_great_move(second_score: Option<Score>, ep_after: f32, elo: Option<u32>) -> bool {
-    let Some(sec) = second_score else {
-        return false;
+/// Distância de 0,50 (igualdade) a partir da qual a posição está ganha ou, do outro lado, perdida.
+/// Com Elo baixo a faixa da igualdade é mais estreita, e mais lances mudam o resultado.
+fn equal_band(elo: Option<u32>) -> f32 {
+    match elo {
+        Some(e) if e <= 1399 => EQUAL_BAND_BELOW_1400,
+        Some(e) if e <= 1999 => EQUAL_BAND_BELOW_2000,
+        Some(_) => EQUAL_BAND_FROM_2000,
+        None => EQUAL_BAND_UNKNOWN_ELO,
+    }
+}
+
+#[derive(PartialEq, PartialOrd)]
+enum Outcome {
+    Lost,
+    Equal,
+    Won,
+}
+
+fn outcome(ep: f32, elo: Option<u32>) -> Outcome {
+    let band = equal_band(elo);
+    if ep >= 0.5 + band {
+        Outcome::Won
+    } else if ep <= 0.5 - band {
+        Outcome::Lost
+    } else {
+        Outcome::Equal
+    }
+}
+
+/// O lance jogado é o único bom: sem ele, o resultado seria pior (de ganha para igual, de igual
+/// para perdida) e por uma diferença mínima. Sem o valor da alternativa, não dá para afirmar.
+fn is_only_good_move(ep_alternative: Option<f32>, ep_after: f32, elo: Option<u32>) -> bool {
+    ep_alternative.is_some_and(|alternative| {
+        outcome(ep_after, elo) > outcome(alternative, elo)
+            && ep_after - alternative >= great_min_gap(elo)
+    })
+}
+
+/// Final: sem damas, ou com no máximo 13 pontos em peças (sem contar peões) de cada lado.
+fn is_endgame(pos: &Chess) -> bool {
+    let board = pos.board();
+    let pieces = |color| {
+        material_points(pos, color) - (board.pawns() & board.by_color(color)).count() as i32
     };
-    let ep_second = expected_points(sec);
-    ep_after >= 0.35 && ep_second < 0.75 && (ep_after - ep_second) >= great_min_gap(elo)
+    board.queens().is_empty()
+        || (pieces(SColor::White) <= ENDGAME_MAX_PIECES
+            && pieces(SColor::Black) <= ENDGAME_MAX_PIECES)
+}
+
+/// Casa em que o lance capturou, se capturou.
+fn capture_square(ply: &Ply) -> Option<Square> {
+    let mv = ply.uci.parse::<UciMove>().ok()?;
+    let mv = mv.to_move(&position_of(&ply.fen_before)?).ok()?;
+    mv.is_capture().then_some(mv.to())
+}
+
+/// O lance captura na mesma casa em que o oponente acabou de capturar.
+fn is_simple_recapture(game: &Game, i: usize) -> bool {
+    let recaptured = capture_square(&game.moves[i]);
+    i > 0 && recaptured.is_some() && recaptured == capture_square(&game.moves[i - 1])
 }
 
 fn is_miss(
@@ -308,14 +384,27 @@ fn see_capture(pos_after: &Chess, mv: &Move) -> i32 {
     piece_value(victim) + promo_gain - reply
 }
 
-fn max_piece_net_offer(pos_after: &Chess, captured_val: i32) -> i32 {
-    pos_after
+/// O que o oponente ganha com a captura `mv`, já descontada a nossa melhor captura em resposta,
+/// na mesma casa ou em outra. Dar mate em resposta não devolve material, por isso não desconta.
+fn net_gain(pos_after: &Chess, mv: &Move) -> i32 {
+    let mut next = pos_after.clone();
+    next.play_unchecked(*mv);
+    let regained = next
         .legal_moves()
-        .into_iter()
-        .filter(|m| m.capture().is_some_and(is_major_or_minor))
-        .map(|m| see_capture(pos_after, &m) - captured_val)
+        .iter()
+        .map(|reply| see_capture(&next, reply))
         .max()
         .unwrap_or(0)
+        .max(0);
+    move_captured_value(mv) - regained
+}
+
+/// Nenhuma peça (N, B, R ou Q) pode ser ganha com lucro de 2 pontos ou mais.
+fn pieces_are_safe(pos: &Chess) -> bool {
+    pos.legal_moves()
+        .iter()
+        .filter(|m| m.capture().is_some_and(is_major_or_minor))
+        .all(|m| net_gain(pos, m) < SACRIFICE_MIN_LOSS)
 }
 
 fn is_piece_sacrifice(pos_before: Option<&Chess>, pos_after: Option<&Chess>, uci: &str) -> bool {
@@ -336,8 +425,8 @@ fn is_piece_sacrifice(pos_before: Option<&Chess>, pos_after: Option<&Chess>, uci
         if !m.capture().is_some_and(is_major_or_minor) {
             continue;
         }
-        let net_offer = see_capture(after, &m) - captured_val;
-        if net_offer >= 2 {
+        let net_offer = net_gain(after, &m) - captured_val;
+        if net_offer >= SACRIFICE_MIN_LOSS {
             if m.to() == played.to() {
                 has_direct = true;
             } else {
@@ -350,11 +439,12 @@ fn is_piece_sacrifice(pos_before: Option<&Chess>, pos_after: Option<&Chess>, uci
         return true;
     }
     if has_hanging {
+        // A peça só foi oferecida se podia ser salva. O que a alternativa captura não conta:
+        // compensar a perda não salva a peça.
         return before.legal_moves().into_iter().any(|alt| {
-            let alt_cap = move_captured_value(&alt);
             let mut alt_after = before.clone();
             alt_after.play_unchecked(alt);
-            max_piece_net_offer(&alt_after, alt_cap) < 2
+            pieces_are_safe(&alt_after)
         });
     }
     false

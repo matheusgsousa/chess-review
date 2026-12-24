@@ -1058,19 +1058,19 @@ fn review_payload_has_multipv_and_dashboard_counts_all_11_classes() {
         .id;
     let new_evals = vec![
         Analysis {
-            score: Score::Cp(70),
+            score: Score::Cp(150),
             best_uci: "e2e4".into(),
             pv: vec![],
             depth: 18,
-            second_score: Some(Score::Cp(-70)),
+            second_score: Some(Score::Cp(-20)),
             second_uci: Some("d2d4".into()),
         },
         Analysis {
-            score: Score::Cp(-70),
+            score: Score::Cp(-150),
             best_uci: "e7e5".into(),
             pv: vec![],
             depth: 18,
-            second_score: Some(Score::Cp(-90)),
+            second_score: Some(Score::Cp(-170)),
             second_uci: Some("a7a6".into()),
         },
     ];
