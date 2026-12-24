@@ -1,6 +1,6 @@
 # Maintainer: Chess Review contributors
 pkgname=chess-review
-pkgver=${PKGVER:-0.5.0}
+pkgver=${PKGVER:-0.6.0}
 pkgrel=1
 pkgdesc="Revisão lance a lance de partidas de xadrez com Stockfish 19 embutido"
 arch=('x86_64')
