@@ -803,11 +803,14 @@ fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> S
             for (mv, ply) in game.moves.iter().zip(&review.plies) {
                 let idx = match ply.class {
                     MoveClass::Book => 0,
-                    MoveClass::Best => 1,
+                    MoveClass::Best
+                    | MoveClass::Forced
+                    | MoveClass::Brilliant
+                    | MoveClass::Great => 1,
                     MoveClass::Excellent => 2,
                     MoveClass::Good => 3,
                     MoveClass::Inaccuracy => 4,
-                    MoveClass::Mistake => 5,
+                    MoveClass::Mistake | MoveClass::Miss => 5,
                     MoveClass::Blunder => 6,
                 };
                 match mv.color {
