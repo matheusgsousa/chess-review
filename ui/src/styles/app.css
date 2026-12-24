@@ -765,14 +765,24 @@ input[type="file"]::file-selector-button {
   color: var(--color-text-danger);
 }
 
-@media (max-width: 1020px) {
-  .page {
-    padding: var(--space-4);
-  }
-
+/* Janela média, como 1366x768 a 125%: "Analisando 110/115" e o botão ficam empilhados. */
+@media (max-width: 1180px) {
   .data-table--games thead th,
   .data-table--games tbody td {
     padding: 8px var(--space-2);
+  }
+
+  .row-status-partial,
+  .row-status-active {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 1020px) {
+  .page {
+    padding: var(--space-4);
   }
 
   .data-table--games tbody td {
@@ -781,13 +791,6 @@ input[type="file"]::file-selector-button {
 
   .players__link .players__name {
     max-width: 14ch;
-  }
-
-  .row-status-partial,
-  .row-status-active {
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
   }
 }
 
@@ -959,13 +962,10 @@ input[type="file"]::file-selector-button {
   flex-shrink: 0;
   width: 16px;
   height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  /* Num tamanho fracionário, o recorte na borda achataria um lado do círculo. */
+  overflow: visible;
+  /* O círculo é do desenho; a borda redonda só dá forma à sombra. */
   border-radius: var(--radius-full);
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 1;
 }
 
 .square__badge {
@@ -975,7 +975,6 @@ input[type="file"]::file-selector-button {
   right: -1.2cqw;
   width: max(18px, 4.4cqw);
   height: max(18px, 4.4cqw);
-  font-size: max(10px, 2.3cqw);
   box-shadow: var(--shadow-badge);
 }
 
@@ -1249,7 +1248,6 @@ input[type="file"]::file-selector-button {
 .move-card__badge {
   width: 30px;
   height: 30px;
-  font-size: 17px;
 }
 
 .move-card__title {
@@ -1695,8 +1693,9 @@ input[type="file"]::file-selector-button {
 
 .dist__label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   font-size: var(--text-md);
   min-width: 0;
 }
@@ -1704,21 +1703,24 @@ input[type="file"]::file-selector-button {
 .dist__badge {
   width: 20px;
   height: 20px;
-  font-size: var(--text-xs);
-  flex-shrink: 0;
+}
+
+/* Contagens longas descem para a segunda linha em vez de sair da coluna. */
+.dist__numbers {
+  margin-left: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .dist__count {
-  margin-left: auto;
   font-weight: var(--weight-semibold);
-  flex-shrink: 0;
 }
 
 .dist__per {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 @media (max-width: 1180px) {

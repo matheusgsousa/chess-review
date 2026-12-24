@@ -152,7 +152,8 @@ describe("Revisão: tabuleiro e jogadores", () => {
     expect(board()).toHaveAccessibleName(
       "Tabuleiro: 2. Qh5 das brancas, Capivarada. Fim da partida, 1-0.",
     );
-    expect(board().querySelector('[data-square="h5"]')).toHaveTextContent("??");
+    expect(board().querySelector('[data-square="h5"] .class-badge')).toBeInTheDocument();
+    expect(board().querySelectorAll(".class-badge")).toHaveLength(1);
     expect(evalBar()).toHaveAccessibleName("Avaliação −2.40");
   });
 

@@ -4,7 +4,6 @@ interface MoveClassStyle {
   label: string;
   /** Completa "Nf6 …". */
   sentence: string;
-  glyph: string;
   color: string;
   /** Cor do símbolo sobre `color`. */
   onColor: string;
@@ -23,7 +22,6 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Brilliant: {
     label: "Brilhante",
     sentence: "é brilhante",
-    glyph: "!!",
     color: "var(--move-brilliant)",
     onColor: DARK,
     titleColor: "var(--move-brilliant)",
@@ -32,7 +30,6 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Great: {
     label: "Grande lance",
     sentence: "é um grande lance",
-    glyph: "!",
     color: "var(--move-great)",
     onColor: DARK,
     titleColor: "var(--move-great)",
@@ -41,42 +38,36 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Best: {
     label: "Melhor",
     sentence: "é o melhor",
-    glyph: "★",
     color: "var(--move-best)",
     onColor: DARK,
   },
   Excellent: {
     label: "Excelente",
     sentence: "é excelente",
-    glyph: "+",
     color: "var(--move-excellent)",
     onColor: DARK,
   },
   Good: {
     label: "Bom",
     sentence: "é bom",
-    glyph: "✓",
     color: "var(--move-good)",
     onColor: DARK,
   },
   Book: {
     label: "Livro",
     sentence: "é teoria (livro)",
-    glyph: "≡",
     color: "var(--move-book)",
     onColor: DARK,
   },
   Forced: {
     label: "Forçado",
     sentence: "é forçado",
-    glyph: "→",
     color: "var(--move-forced)",
     onColor: DARK,
   },
   Inaccuracy: {
     label: "Imprecisão",
     sentence: "é uma imprecisão",
-    glyph: "?!",
     color: "var(--move-inaccuracy)",
     onColor: DARK,
     titleColor: "var(--move-inaccuracy)",
@@ -85,7 +76,6 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Mistake: {
     label: "Erro",
     sentence: "é um erro",
-    glyph: "?",
     color: "var(--move-mistake)",
     onColor: DARK,
     titleColor: "var(--move-mistake)",
@@ -95,7 +85,6 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Miss: {
     label: "Chance perdida",
     sentence: "é uma chance perdida",
-    glyph: "×",
     color: "var(--move-miss)",
     onColor: DARK,
     titleColor: "var(--move-miss)",
@@ -105,7 +94,6 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Blunder: {
     label: "Capivarada",
     sentence: "é uma capivarada",
-    glyph: "??",
     color: "var(--move-blunder)",
     onColor: "#fff",
     titleColor: "var(--color-text-danger)",
