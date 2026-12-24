@@ -82,9 +82,13 @@ describe("SyncProvider", () => {
 
     await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
 
-    act(() => {
+    // Uma segunda sincronização leria as configurações e registraria o progresso antes
+    // de chegar a syncGames: espera a fila de promessas esvaziar para conferir.
+    await act(async () => {
       triggerStart();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(tauriApi.getSettings).toHaveBeenCalledTimes(1);
     expect(tauriApi.syncGames).toHaveBeenCalledTimes(1);
 
     await act(async () => {
