@@ -75,7 +75,7 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
   - Ao abrir o app na `0.6.0`, `SUMMARY_VERSION` sobe de `3` para `4` e `ensure_summaries` recalcula os resumos sem chamar Stockfish: `Brilhante`, `Forçado` e `Chance perdida` aparecem imediatamente; `Grande lance` fica `0` nas análises antigas sem `MultiPV 2`.
 - **`ReviewPayload` e botão "Reanalisar":**
   - `ReviewPayload` inclui `has_multipv: bool` (verdadeiro quando a partida analisada possui `second_score` em alguma posição com 2+ lances legais, ou quando a análise foi feita com `MultiPV 2`).
-  - Na tela de **Revisão**, quando `analysed && !has_multipv`, exibir uma nota discreta explicando que a partida foi analisada sem 2ª linha e um botão **"Reanalisar"** que chama `reanalyse_game`, limpando/substituindo a análise antiga e colocando a partida com `MultiPV 2` na frente da fila `AnalysisQueue`.
+  - Na tela de **Revisão**, quando `analysed && !has_multipv`, exibir uma nota discreta explicando que a partida foi analisada sem 2ª linha e um botão **"Reanalisar"** que chama `reanalyse_game`, colocando a partida com `MultiPV 2` na frente da fila `AnalysisQueue`. A análise antiga só é substituída quando a nova termina (seção 5.4).
 
 ### 2.3 Interface (Revisão, Dashboard e Tokens)
 
@@ -109,7 +109,7 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
 7. `UciEngine` envia `setoption name MultiPV value 2` por padrão e popula `second_score` e `second_uci`; análises antigas sem esses campos desserializam sem erro.
 8. Bancos da `0.5.0` migram para `user_version = 4`, recalculam `game_summaries` (`SUMMARY_VERSION = 4`) sem chamar Stockfish, e `analyses_deleted` remove o resumo correspondente ao apagar uma análise.
 9. `docs/banco-de-dados.md` e `crates/core/tests/banco_de_dados.rs` passam e refletem a Migration 4.
-10. Na Revisão, partidas antigas (`analysed && !has_multipv`) exibem a nota discreta e o botão `"Reanalisar"`, que enfileira a partida na frente da `AnalysisQueue` e substitui a análise com `MultiPV 2`.
+10. Na Revisão, partidas antigas (`analysed && !has_multipv`) exibem a nota discreta e o botão `"Reanalisar"`, que enfileira a partida na frente da `AnalysisQueue` e substitui a análise com `MultiPV 2` ao concluir. Falha e cancelamento aparecem na Revisão, e a análise antiga continua lá.
 11. No Dashboard, `MoveDistribution` exibe todas as 11 classes em 2 colunas em telas largas e 1 coluna em telas estreitas.
 12. Versão `0.6.0` nos manifestos/lockfiles, layout conferido nos 5 viewports (`900x640`, `1200x800`, `1366x768` em 125% e 150%, `1920x1080`) e todas as suítes verdes (`cargo test --workspace`, `cargo fmt --check`, `cargo clippy`, `release-assets.test.sh`, `npm test`, `npm run build`, CI Windows e Linux).
 
@@ -168,7 +168,6 @@ pub enum MoveClass {
 ### 5.3 Banco de dados e Store (`crates/core/src/store.rs`)
 
 - **Migration 4 (`user_version = 4`):** adiciona 8 colunas `INTEGER` anuláveis em `game_summaries` (`white_brilliant`, `white_great`, `white_forced`, `white_miss`, `black_brilliant`, `black_great`, `black_forced`, `black_miss`) e o gatilho `analyses_deleted` (`AFTER DELETE ON analyses BEGIN DELETE FROM game_summaries WHERE game_id = OLD.game_id; END;`).
-- `Store::delete_analysis(&self, game_id: i64) -> Result<(), StoreError>`: remove a linha em `analyses` para `game_id` (acionando `analyses_deleted` em `game_summaries`).
 - `SummaryOutput` e `GameSummaryRow` ganham os 8 campos `Option<u32>` correspondentes.
 - **Documentação e teste do banco:** `docs/banco-de-dados.md` atualizado com `user_version = 4`, as 8 novas colunas e o gatilho `analyses_deleted`; `crates/core/tests/banco_de_dados.rs` continua validando tabelas, colunas, tipos, nulabilidade e chaves estrangeiras nos dois sentidos.
 
@@ -177,7 +176,9 @@ pub enum MoveClass {
 - `SUMMARY_VERSION` sobe de `3` para `4`.
 - `MoveCounts` passa a ter os 11 campos (`forced`, `book`, `brilliant`, `great`, `best`, `excellent`, `good`, `inaccuracy`, `mistake`, `miss`, `blunder`).
 - `ReviewPayload` ganha `pub has_multipv: bool`.
-- `AppService::reanalyse_game(&self, game_id: i64, ...)` / `AnalysisQueue::reanalyse(&self, game_id: i64)` apaga a análise anterior e enfileira a partida com prioridade (`urgent: true`) na frente da `AnalysisQueue`.
+- `AnalysisQueue::reanalyse(&self, game_id: i64)` enfileira a partida com prioridade na frente da `AnalysisQueue`, e `AppService::reanalyse_game_measured` a analisa do zero, à parte. **A análise salva só é trocada quando a nova termina** (0.6.1): cancelar, falha ou ausência do motor, outra partida na frente, pausa para atualização e fechar o app mantêm a antiga inteira. O que a reanálise já tinha feito se perde, e depois de uma pausa ela recomeça.
+- Pedir a reanálise de uma partida que já está em reanálise não a recomeça.
+- `has_multipv` só é verdadeiro se toda posição com dois ou mais lances legais tem a 2ª linha. Uma análise parcial antiga, concluída na 0.6.0, continua oferecendo Reanalisar.
 - Novo comando Tauri em `src-tauri/src/lib.rs`: `reanalyse_game { game_id: i64 } -> Result<(), String>`.
 
 ### 5.5 UI (`ui/src/`)
@@ -200,10 +201,10 @@ pub enum MoveClass {
 |---|---|
 | Fatos novos (o que alguém registra) | Nenhum fato novo de usuário. Apenas os campos opcionais `second_score` e `second_uci` dentro de `analyses.evals_json` (JSON) quando a análise é gerada ou reanalisada com `MultiPV 2`. |
 | Resultados calculados, e onde são calculados | As 8 novas contagens por classe e por lado (`white_brilliant`, `white_great`, `white_forced`, `white_miss`, `black_brilliant`, `black_great`, `black_forced`, `black_miss`) em `game_summaries`, calculadas por `compute_summary` (`crates/core/src/service.rs`) a partir de `games.pgn` e `analyses.evals_json` sem chamar Stockfish. |
-| O que muda com o tempo, e como a mudança não altera o passado | Se uma partida for reanalisada (`reanalyse_game`), a remoção/atualização em `analyses` dispara `analyses_deleted`/`analyses_updated`, apagando o cache em `game_summaries`. A subida de `SUMMARY_VERSION` (`3 → 4`) recalcula os resumos antigos sem apagar `analyses` já salvas. |
+| O que muda com o tempo, e como a mudança não altera o passado | Se uma partida for reanalisada (`reanalyse_game`), a atualização em `analyses`, feita só ao concluir, dispara `analyses_updated`, apagando o cache em `game_summaries`. A subida de `SUMMARY_VERSION` (`3 → 4`) recalcula os resumos antigos sem apagar `analyses` já salvas. |
 | Specs ainda não implementadas que usam o mesmo dado | Nenhuma. |
 | Regras que o próprio banco garante | `game_summaries.game_id` mantém `PRIMARY KEY` e `ON DELETE CASCADE`; os gatilhos `analyses_inserted`, `analyses_updated` e o novo `analyses_deleted` garantem que `game_summaries` nunca fique obsoleto após escrita ou exclusão em `analyses`. As 8 colunas novas são `INTEGER` anuláveis. |
-| Quem grava e quem lê | `ensure_summaries` grava em `game_summaries`; `list_games` e `get_dashboard_stats` leem `game_summaries`; `Store::delete_analysis` apaga de `analyses` (disparando `analyses_deleted`). |
+| Quem grava e quem lê | `ensure_summaries` grava em `game_summaries`; `list_games` e `get_dashboard_stats` leem `game_summaries`; a reanálise substitui a linha de `analyses` ao concluir (disparando `analyses_updated`). |
 | O que acontece com as linhas que já existem | Linhas existentes de `game_summaries` ficam com `version = 3` e as 8 colunas novas `NULL`. Na primeira chamada a `list_games` ou `get_dashboard_stats`, `ensure_summaries` recalcula em blocos de 500 para `version = 4` sem chamar Stockfish (`Grande lance` fica `0` nas análises antigas sem `MultiPV 2`). |
 | O que acontece ao restaurar um backup de antes da migration | `Store::init` aplica a Migration 4 (`user_version = 4`) na abertura e os resumos são recalculados automaticamente. Uma versão `0.5.0` ainda consegue abrir o banco migrado porque `ALTER TABLE ADD COLUMN` é compatível com `INSERT`/`SELECT` nominais e o gatilho `analyses_deleted` só atua em `DELETE`. |
 

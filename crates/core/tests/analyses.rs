@@ -20,6 +20,9 @@ const LONG: Duration = Duration::from_secs(20);
 /// Cada partida tem 2 meios-lances: 3 posições.
 const POSITIONS: usize = 3;
 
+/// Profundidade da análise que já estava no banco; a do motor falso é 1.
+const OLD_DEPTH: u32 = 18;
+
 enum Step {
     Ok,
     Fail,
@@ -172,6 +175,27 @@ impl Rig {
     fn saved_positions(&self, game_id: i64) -> usize {
         let store = Store::open(&self.db_path).unwrap();
         store.get_analysis(game_id).unwrap().map_or(0, |e| e.len())
+    }
+
+    /// Grava uma análise completa antiga, reconhecível pela profundidade.
+    fn save_old_analysis(&self, game_id: i64) {
+        let old = Analysis {
+            score: Score::Cp(0),
+            best_uci: "e2e4".to_string(),
+            pv: vec![],
+            depth: OLD_DEPTH,
+            second_score: None,
+            second_uci: None,
+        };
+        let store = Store::open(&self.db_path).unwrap();
+        store.save_analysis(game_id, &vec![old; POSITIONS]).unwrap();
+    }
+
+    /// A análise antiga continua no banco, inteira.
+    fn has_old_analysis(&self, game_id: i64) -> bool {
+        let store = Store::open(&self.db_path).unwrap();
+        let evals = store.get_analysis(game_id).unwrap().unwrap_or_default();
+        evals.len() == POSITIONS && evals.iter().all(|e| e.depth == OLD_DEPTH)
     }
 }
 
@@ -776,7 +800,7 @@ fn lote_prioridade_cancelamento_e_retomada_com_stockfish_real() {
 }
 
 #[test]
-fn reanalyse_deletes_old_analysis_and_preempts_to_front_of_queue() {
+fn reanalisar_troca_a_analise_ao_concluir_e_passa_a_frente_da_fila() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("reanalyse.db");
     let store = Store::open(&db_path).unwrap();
@@ -857,4 +881,227 @@ fn reanalyse_deletes_old_analysis_and_preempts_to_front_of_queue() {
     let updated = store.get_analysis(1).unwrap().unwrap();
     assert_eq!(updated.len(), 2);
     assert_eq!(updated[0].second_score, Some(Score::Cp(10)));
+}
+
+#[test]
+fn reanalisar_sem_motor_mantem_a_analise_antiga() {
+    let rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    *rig.engines.open_error.lock().unwrap() = Some("Stockfish não encontrado".to_string());
+
+    rig.queue.reanalyse(1).unwrap();
+
+    assert!(matches!(rig.next_ended(), (1, Outcome::Failed { .. })));
+    assert!(rig.has_old_analysis(1));
+}
+
+#[test]
+fn reanalise_que_nao_termina_mantem_a_analise_antiga() {
+    // Falha do motor no meio.
+    let rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    rig.play_ok(1);
+    rig.play(Step::Fail);
+    rig.queue.reanalyse(1).unwrap();
+    assert!(matches!(rig.next_ended(), (1, Outcome::Failed { .. })));
+    assert!(rig.has_old_analysis(1));
+
+    // Cancelada no meio.
+    let rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    rig.queue.reanalyse(1).unwrap();
+    rig.play_ok(1);
+    rig.wait_position();
+    rig.wait_position();
+    rig.queue.cancel(1);
+    rig.play_ok(1);
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert!(rig.has_old_analysis(1));
+}
+
+#[test]
+fn fechar_o_app_durante_a_reanalise_mantem_a_analise_antiga() {
+    let mut rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    rig.queue.reanalyse(1).unwrap();
+    rig.play_ok(1);
+    rig.wait_position();
+    rig.wait_position();
+    let store = Store::open(&rig.db_path).unwrap();
+    assert!(rig.has_old_analysis(1));
+
+    // Solta o motor preso e a fila, como ao encerrar o processo.
+    rig.steps = None;
+    drop(rig);
+
+    let evals = store.get_analysis(1).unwrap().unwrap();
+    assert!(evals.len() == POSITIONS && evals.iter().all(|e| e.depth == OLD_DEPTH));
+}
+
+#[test]
+fn pausar_para_atualizar_refaz_a_reanalise_inteira_ao_liberar() {
+    let rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    rig.queue.reanalyse(1).unwrap();
+    rig.play_ok(1);
+    rig.wait_position();
+    rig.wait_position();
+
+    std::thread::scope(|s| {
+        let stop = s.spawn(|| rig.queue.stop_all(LONG));
+        while rig.queue.reanalyse(1) != Err(AnalysisError::UpdateInProgress) {
+            std::thread::yield_now();
+        }
+        rig.play_ok(1);
+        stop.join().unwrap().unwrap();
+    });
+    assert!(rig.has_old_analysis(1));
+
+    rig.play_ok(POSITIONS);
+    rig.queue.allow_new();
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    let store = Store::open(&rig.db_path).unwrap();
+    let evals = store.get_analysis(1).unwrap().unwrap();
+    assert!(evals.len() == POSITIONS && evals.iter().all(|e| e.depth == 1));
+}
+
+#[test]
+fn pedir_a_reanalise_de_novo_durante_ela_nao_recomeca() {
+    let rig = Rig::new(1);
+    rig.save_old_analysis(1);
+    rig.queue.reanalyse(1).unwrap();
+    rig.play_ok(1);
+    rig.wait_position();
+    rig.wait_position();
+
+    rig.queue.reanalyse(1).unwrap();
+
+    rig.play_ok(POSITIONS - 1);
+    assert_eq!(rig.next_ended(), (1, Outcome::Finished));
+    assert_eq!(rig.engines.opened.load(Ordering::SeqCst), 1);
+    assert!(!rig.queue.is_running());
+}
+
+#[test]
+fn reanalise_na_fila_atras_de_outra_partida_mantem_a_analise_antiga() {
+    let rig = Rig::new(2);
+    rig.save_old_analysis(1);
+    rig.queue.enqueue(&[2], true).unwrap();
+    rig.wait_position();
+    rig.queue.reanalyse(1).unwrap();
+    assert!(rig.has_old_analysis(1));
+
+    rig.queue.cancel(1);
+
+    assert_eq!(rig.next_ended(), (1, Outcome::Cancelled));
+    assert!(rig.has_old_analysis(1));
+}
+
+fn batch_numbers(snapshot: &QueueSnapshot) -> Option<(usize, usize, usize)> {
+    let batch = snapshot.batch.as_ref()?;
+    Some((batch.done, batch.total, batch.failed.len()))
+}
+
+#[test]
+fn lote_depois_de_um_interrompido_comeca_do_zero() {
+    let rig = Rig::new(8);
+    for _ in 0..3 {
+        rig.play(Step::Fail);
+    }
+    rig.queue.enqueue(&[1, 2, 3, 4, 5, 6, 7, 8], false).unwrap();
+    rig.until(|s, _| s.stopped.is_some());
+
+    // Uma falha isolada no lote novo não soma com as três do anterior.
+    rig.play(Step::Fail);
+    rig.play_ok(2 * POSITIONS);
+    rig.queue.enqueue(&[4, 5, 6], false).unwrap();
+    assert!(matches!(rig.next_ended(), (4, Outcome::Failed { .. })));
+    assert_eq!(rig.next_ended(), (5, Outcome::Finished));
+    assert_eq!(rig.next_ended(), (6, Outcome::Finished));
+
+    let snapshot = rig.queue.snapshot();
+    assert_eq!(batch_numbers(&snapshot), Some((2, 3, 1)));
+    assert_eq!(snapshot.stopped, None);
+}
+
+#[test]
+fn individual_sem_motor_fora_de_lote_nao_vira_lote_interrompido() {
+    let rig = Rig::new(2);
+    *rig.engines.open_error.lock().unwrap() = Some("ausente".to_string());
+
+    rig.queue.enqueue(&[1], true).unwrap();
+
+    let (snapshot, _) = rig.until(|_, ended| ended.is_some());
+    assert_eq!(snapshot.stopped, None);
+}
+
+#[test]
+fn individual_depois_de_um_lote_interrompido_nao_prende_o_lote() {
+    let rig = Rig::new(4);
+    *rig.engines.open_error.lock().unwrap() = Some("ausente".to_string());
+    rig.queue.enqueue(&[1, 2, 3], false).unwrap();
+    rig.until(|s, _| s.stopped.is_some());
+
+    *rig.engines.open_error.lock().unwrap() = None;
+    rig.play_ok(POSITIONS);
+    rig.queue.enqueue(&[4], true).unwrap();
+
+    let (snapshot, _) = rig.until(|_, ended| ended.is_some());
+    assert_eq!(batch_numbers(&snapshot), None);
+    assert_eq!(snapshot.stopped, None);
+}
+
+#[test]
+fn ritmo_medido_antes_do_multipv_nao_vale_mais() {
+    let rig = Rig::new(1);
+    let store = Store::open(&rig.db_path).unwrap();
+    // Formato até a 0.6.0: profundidade:threads:ms, medido com uma linha só.
+    store.set_setting("analysis_pace", "18:2:300").unwrap();
+    assert_eq!(rig.queue.snapshot().ms_per_position, None);
+
+    store.set_setting("analysis_pace", "18:2:1:300").unwrap();
+    assert_eq!(rig.queue.snapshot().ms_per_position, None);
+
+    store.set_setting("analysis_pace", "18:2:2:600").unwrap();
+    assert_eq!(rig.queue.snapshot().ms_per_position, Some(600));
+}
+
+#[test]
+fn salvar_configuracoes_recalcula_o_ritmo_e_avisa_a_tela() {
+    let rig = Rig::new(1);
+    let store = Store::open(&rig.db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    store.set_setting("analysis_pace", "18:2:2:600").unwrap();
+    rig.queue.settings_changed();
+    let (snapshot, _) = rig.until(|_, _| true);
+    assert_eq!(snapshot.ms_per_position, Some(600));
+
+    let mut settings = svc.get_settings().unwrap();
+    settings.depth = 30;
+    svc.save_settings(&settings).unwrap();
+    rig.queue.settings_changed();
+
+    let (snapshot, _) = rig.until(|_, _| true);
+    assert_eq!(snapshot.ms_per_position, None);
+}
+
+#[test]
+fn analise_que_termina_depois_da_mudanca_nao_traz_o_ritmo_antigo_de_volta() {
+    let rig = Rig::new(1);
+    let store = Store::open(&rig.db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    store.set_setting("analysis_pace", "18:2:2:600").unwrap();
+    rig.queue.enqueue(&[1], true).unwrap();
+    rig.wait_position();
+
+    let mut settings = svc.get_settings().unwrap();
+    settings.threads = 1;
+    svc.save_settings(&settings).unwrap();
+    rig.queue.settings_changed();
+    rig.play_ok(POSITIONS);
+
+    let (snapshot, _) = rig.until(|_, ended| ended.is_some());
+    assert_eq!(snapshot.ms_per_position, None);
 }

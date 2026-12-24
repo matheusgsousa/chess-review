@@ -282,7 +282,9 @@ fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
 fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     let store = open_store(&state.db_path)?;
     let svc = AppService::new(&store, &state.book);
-    svc.save_settings(&settings).map_err(|e| e.to_string())
+    svc.save_settings(&settings).map_err(|e| e.to_string())?;
+    state.analyses.settings_changed();
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]

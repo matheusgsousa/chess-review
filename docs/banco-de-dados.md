@@ -51,14 +51,14 @@ Partidas importadas de PGN ou sincronizadas do chess.com.
 ### `analyses`
 Avaliações do Stockfish por posição de uma partida (em JSON).
 
-- **Quem grava:** `Store::save_analysis` (via `AppService::analyse_game`), `Store::delete_analysis` e `Store::merge_from`.
+- **Quem grava:** `Store::save_analysis` (via `AppService::analyse_game_measured`, que também salva a análise parcial, e `AppService::reanalyse_game_measured`, que só troca a linha quando a análise nova termina) e `Store::merge_from`.
 - **Quem lê:** `Store::get_analysis`, `AppService::list_games` (para preencher `game_summaries`) e `AppService::get_review`.
 - **Regras:** chave estrangeira `game_id -> games(id)` com `ON DELETE CASCADE`. Gatilhos `analyses_inserted`, `analyses_updated` e `analyses_deleted` apagam a linha correspondente em `game_summaries` sempre que uma análise é inserida, atualizada ou apagada.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
 | `game_id` | `integer` | não | Referência à partida em `games(id)`. |
-| `evals_json` | `text` | não | Vetor JSON de `Analysis` (avaliação, melhor lance UCI, PV e profundidade), da posição inicial até após o último lance. |
+| `evals_json` | `text` | não | Vetor JSON de `Analysis`, da posição inicial até após o último lance: avaliação (`score`), melhor lance UCI (`best_uci`), sequência (`pv`), profundidade (`depth`) e a 2ª linha do motor (`second_score` e `second_uci`). A 2ª linha falta nas posições com menos de dois lances legais e nas análises de antes da 0.6.0. |
 
 ### `game_summaries`
 Cache derivado com resumo de lances, abertura e precisão de cada partida para listagem rápida. Pode ser apagada sem perda de dados.
@@ -83,7 +83,7 @@ Cache derivado com resumo de lances, abertura e precisão de cada partida para l
 | `white_good` | `integer` | sim | Bons lances das brancas quando a análise está completa. |
 | `white_inaccuracy` | `integer` | sim | Imprecisões das brancas quando a análise está completa. |
 | `white_mistake` | `integer` | sim | Erros das brancas quando a análise está completa. |
-| `white_blunder` | `integer` | sim | Capivaras das brancas quando a análise está completa. |
+| `white_blunder` | `integer` | sim | Capivaradas das brancas quando a análise está completa. |
 | `black_book` | `integer` | sim | Lances de livro das pretas quando a análise está completa. |
 | `black_best` | `integer` | sim | Melhores lances das pretas quando a análise está completa. |
 | `black_excellent` | `integer` | sim | Lances excelentes das pretas quando a análise está completa. |
@@ -116,11 +116,11 @@ Registro de meses fechados já sincronizados integralmente para cada usuário do
 ### `settings`
 Preferências locais da aplicação em pares chave-valor.
 
-- **Quem grava:** `Store::set_setting` (via `AppService::save_settings` e `AppService::sync_games`) e `Store::merge_from`.
-- **Quem lê:** `Store::get_setting` (via `AppService::get_settings` e `AppService::get_dashboard_stats`).
+- **Quem grava:** `Store::set_setting` (via `AppService::save_settings`, `AppService::sync_games`, que grava `full_sync_user`, e `AnalysisQueue`, que grava `analysis_pace` ao concluir uma análise com 20 posições novas ou mais) e `Store::merge_from`.
+- **Quem lê:** `Store::get_setting` (via `AppService::get_settings`, `AppService::get_dashboard_stats` e `AnalysisQueue`).
 - **Regras:** `key` é chave primária.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
 | `key` | `text` | sim | Nome da configuração (`stockfish_path`, `depth`, `threads`, `hash_mb`, `chesscom_user`, `analysis_pace`, `full_sync_user`). (No SQLite, `TEXT PRIMARY KEY` sem `NOT NULL` aceita `NULL`.) |
-| `value` | `text` | não | Valor serializado em texto. |
+| `value` | `text` | não | Valor serializado em texto. `analysis_pace` é `profundidade:threads:multipv:ms`, com os milissegundos por posição medidos neste computador; só vale para as mesmas configurações e pode ser apagado. |

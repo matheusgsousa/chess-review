@@ -159,8 +159,8 @@ Cancelar funciona também durante as esperas. Interromper depois do primeiro mê
 
 #### 2.7 Tempo estimado e atualização do app
 
-- Estimativa: posições que faltam × ritmo medido neste computador. O ritmo é atualizado a cada análise concluída com 20 posições ou mais, e vale só para a mesma profundidade e as mesmas threads.
-- Sem ritmo medido, a confirmação diz: "O tempo depende do computador. Num desktop rápido, cerca de 20 s por partida." O restante aparece depois da primeira partida.
+- Estimativa: posições que faltam × ritmo medido neste computador. O ritmo é atualizado a cada análise concluída com 20 posições ou mais, e vale só para a mesma profundidade, as mesmas threads e o mesmo número de linhas do motor (`MultiPV`).
+- Sem ritmo medido, a confirmação diz: "O tempo depende do computador. Num desktop rápido, cerca de 1 min por partida." O restante aparece depois da primeira partida. (Até a 0.5.0 eram 20 s: a 2ª linha da 0.6.0 deixou cada posição em 0,55 a 0,7 s, com profundidade 18 e 2 threads.)
 - **Atualização (P7):** `stop_analyses` para a partida atual, **pausa** a fila e recusa novos pedidos. `allow_analyses` retoma a fila. Se a instalação falhar ou o tempo de espera acabar, nada da fila se perde.
 - O aviso de atualização passa a dizer: "Há análises em andamento. Atualizar agora vai interrompê-las; o que já foi analisado será salvo, e o resto continua pendente."
 
@@ -387,7 +387,7 @@ pub enum Outcome { Finished, Cancelled, Failed { message: String } }
 
 - Dar a vez a uma análise individual não é um desfecho: a partida do lote volta a `queued`, sem `ended`.
 - `AppService::analyse_game` passa a devolver `Result<(), ServiceError>` e grava o que tiver em **qualquer** saída.
-- O ritmo fica em `settings`, chave `analysis_pace`, no formato `profundidade:threads:ms`. É apagável sem prejuízo.
+- O ritmo fica em `settings`, chave `analysis_pace`, no formato `profundidade:threads:multipv:ms`. É apagável sem prejuízo.
 
 ### 5.5 Comandos e eventos Tauri
 

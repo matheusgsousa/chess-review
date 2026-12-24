@@ -1,7 +1,7 @@
 //! Fila de análises: um motor por vez, para o lote e para os pedidos individuais.
 
 use crate::book::OpeningBook;
-use crate::engine::Engine;
+use crate::engine::{Engine, MULTIPV};
 use crate::service::{AppService, ServiceError, Settings};
 use crate::store::Store;
 use std::collections::{HashSet, VecDeque};
@@ -100,6 +100,8 @@ struct Item {
     /// Conta no lote. Deixa de contar ao ser cancelada.
     in_batch: bool,
     urgent: bool,
+    /// Reanálise: ignora a análise salva e só a troca ao terminar. Continua valendo
+    /// se a partida for interrompida e voltar para a fila.
     force: bool,
 }
 
@@ -146,6 +148,14 @@ impl QueueState {
             batch: self.batch.clone(),
             ms_per_position: self.ms_per_position,
             stopped: self.stopped.clone(),
+        }
+    }
+
+    /// Um pedido novo encerra o lote interrompido: nenhuma partida dele ficou na
+    /// fila, e ele não pode contar no próximo nem prender a tela.
+    fn forget_stopped_batch(&mut self) {
+        if self.stopped.take().is_some() {
+            self.batch = None;
         }
     }
 
@@ -268,7 +278,7 @@ impl AnalysisQueue {
         if state.paused {
             return Err(AnalysisError::UpdateInProgress);
         }
-        state.stopped = None;
+        state.forget_stopped_batch();
         if urgent {
             for &game_id in game_ids {
                 if let Some(current) = &mut state.current {
@@ -304,7 +314,7 @@ impl AnalysisQueue {
             for &game_id in game_ids {
                 let is_current = state.current.as_ref().is_some_and(|c| c.holds(game_id));
                 if !is_current && known.insert(game_id) {
-                    if state.batch.as_ref().is_none_or(Batch::is_over) || state.stopped.is_some() {
+                    if state.batch.as_ref().is_none_or(Batch::is_over) {
                         state.batch = Some(Batch::default());
                         state.consecutive_failures = 0;
                     }
@@ -325,12 +335,14 @@ impl AnalysisQueue {
         Ok(())
     }
 
+    /// Refaz a análise da partida, à frente da fila. A salva só é trocada quando a
+    /// nova termina. Sem efeito se a reanálise dela já estiver em andamento.
     pub fn reanalyse(&self, game_id: i64) -> Result<(), AnalysisError> {
         let mut state = self.queue.lock();
         if state.paused {
             return Err(AnalysisError::UpdateInProgress);
         }
-        state.stopped = None;
+        state.forget_stopped_batch();
         if let Some(current) = &mut state.current {
             if current.holds(game_id) {
                 if current.item.force {
@@ -419,6 +431,13 @@ impl AnalysisQueue {
         state.changed(None);
     }
 
+    /// Avisa que as configurações foram salvas: o ritmo medido depende delas.
+    pub fn settings_changed(&self) {
+        let mut state = self.queue.lock();
+        state.ms_per_position = read_ms_per_position(&self.db_path);
+        state.changed(None);
+    }
+
     pub fn snapshot(&self) -> QueueSnapshot {
         let ms_per_position = read_ms_per_position(&self.db_path);
         let mut state = self.queue.lock();
@@ -499,12 +518,8 @@ impl Queue {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.analyse(game_id, force, stop_flag, db_path, engine)
             }));
-            let mut new_pace = None;
             let (outcome, stop_reason) = match result {
-                Ok(Ok(pace)) => {
-                    new_pace = Some(pace);
-                    (Outcome::Finished, None)
-                }
+                Ok(Ok(())) => (Outcome::Finished, None),
                 Ok(Err(Stop::Interrupted)) => {
                     let mut state = self.lock();
                     let cancelled = state.current.as_ref().is_some_and(|c| c.cancelled);
@@ -545,9 +560,8 @@ impl Queue {
                 ),
             };
             let mut state = self.lock();
-            if let Some(pace) = new_pace {
-                state.ms_per_position = pace;
-            }
+            // As configurações podem ter mudado durante a análise.
+            state.ms_per_position = read_ms_per_position(db_path);
             let in_batch = state.current.take().is_some_and(|c| c.item.in_batch);
             if in_batch {
                 state.count_in_batch(game_id, &outcome);
@@ -563,9 +577,12 @@ impl Queue {
                     Outcome::Cancelled => {}
                 }
             }
+            // Sem motor, o lote inteiro falharia. Uma individual fora de lote só falha.
             if let Some(reason) = stop_reason {
-                state.queued.retain(|i| !i.in_batch);
-                state.stopped = Some(reason);
+                if in_batch || state.queued.iter().any(|i| i.in_batch) {
+                    state.queued.retain(|i| !i.in_batch);
+                    state.stopped = Some(reason);
+                }
             }
             state.changed(Some(Ended { game_id, outcome }));
             self.wake.notify_all();
@@ -583,9 +600,8 @@ impl Queue {
         if state.closed {
             return None;
         }
-        let mut item = state.queued.pop_front()?;
-        let game_id = item.game_id;
-        let force = std::mem::take(&mut item.force);
+        let item = state.queued.pop_front()?;
+        let (game_id, force) = (item.game_id, item.force);
         let stop_flag = Arc::new(AtomicBool::new(false));
         state.current = Some(Current {
             item,
@@ -605,30 +621,27 @@ impl Queue {
         cancel: Arc<AtomicBool>,
         db_path: &Path,
         engine: &EngineFactory,
-    ) -> Result<Option<u32>, Stop> {
+    ) -> Result<(), Stop> {
         let store = Store::open(db_path).map_err(ServiceError::from)?;
-        if force {
-            store.delete_analysis(game_id).map_err(ServiceError::from)?;
-        }
         let book = OpeningBook::empty();
         let service = AppService::new(&store, &book);
         let settings = service.get_settings()?;
-        let mut pace = read_pace(&store, &settings);
         let mut engine = engine(&settings).map_err(Stop::EngineOpenFailed)?;
         let started = Instant::now();
-        let new_positions =
-            service.analyse_game_measured(game_id, engine.as_mut(), cancel, |done, total| {
-                self.progress(game_id, done, total)
-            })?;
+        let on_progress = |done, total| self.progress(game_id, done, total);
+        let new_positions = if force {
+            service.reanalyse_game_measured(game_id, engine.as_mut(), cancel, on_progress)?
+        } else {
+            service.analyse_game_measured(game_id, engine.as_mut(), cancel, on_progress)?
+        };
         if new_positions >= 20 {
             let ms = (started.elapsed().as_millis() / new_positions as u128).max(1) as u32;
-            let raw = format!("{}:{}:{}", settings.depth, settings.threads, ms);
+            let raw = format!("{}:{}:{MULTIPV}:{ms}", settings.depth, settings.threads);
             store
                 .set_setting("analysis_pace", &raw)
                 .map_err(ServiceError::from)?;
-            pace = Some(ms);
         }
-        Ok(pace)
+        Ok(())
     }
 
     fn progress(&self, game_id: i64, done: usize, total: usize) {
@@ -652,14 +665,20 @@ fn read_ms_per_position(db_path: &Path) -> Option<u32> {
     read_pace(&store, &settings)
 }
 
+/// Ritmo gravado como `profundidade:threads:multipv:ms`; `None` se foi medido com
+/// outras configurações.
 fn read_pace(store: &Store, settings: &Settings) -> Option<u32> {
     let raw = store.get_setting("analysis_pace").ok()??;
-    let mut parts = raw.split(':');
-    let depth: u32 = parts.next()?.parse().ok()?;
-    let threads: u32 = parts.next()?.parse().ok()?;
-    let ms: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || depth != settings.depth || threads != settings.threads || ms == 0 {
-        return None;
+    let fields: Vec<u32> = raw
+        .split(':')
+        .map(|field| field.parse().ok())
+        .collect::<Option<_>>()?;
+    match fields[..] {
+        [depth, threads, MULTIPV, ms]
+            if depth == settings.depth && threads == settings.threads && ms > 0 =>
+        {
+            Some(ms)
+        }
+        _ => None,
     }
-    Some(ms)
 }
