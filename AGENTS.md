@@ -4,7 +4,7 @@ Instruções para qualquer agente de IA neste repositório. Esta é a fonte úni
 
 ## Objetivo
 
-App desktop (Windows e Linux) que gera revisão lance a lance de partidas do chess.com (Melhor, Erro, Capivara, Livro...) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
+App desktop (Windows e Linux) que gera revisão lance a lance de partidas do chess.com (Forçado, Livro, Brilhante, Grande lance, Melhor, Excelente, Bom, Imprecisão, Chance perdida, Erro e Capivarada) com Stockfish. O perfil do chess.com é informado por quem usa o app, em Configurações, sem valor padrão. Spec: [docs/specs/2026-12-21-chess-review-design.md](docs/specs/2026-12-21-chess-review-design.md).
 
 ## Stack
 

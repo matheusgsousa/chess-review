@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+Pacote completo com 11 classes de lance, análise com 2ª linha (`MultiPV 2`), botão **Reanalisar** e renomeação para **Capivarada**.
+
+- feat(core): 11 classes de lance em `classify` (`Forced` / `Forçado →`, `Book` / `Livro ≡`, `Brilliant` / `Brilhante !!`, `Great` / `Grande lance !`, `Best` / `Melhor ★`, `Excellent` / `Excelente +`, `Good` / `Bom ✓`, `Inaccuracy` / `Imprecisão ?!`, `Miss` / `Chance perdida ×`, `Mistake` / `Erro ?` e `Blunder` / `Capivarada ??`), com precedência de `Forçado`, detecção de sacrifício de peça (`N/B/R/Q`) via SEE para `Brilhante`, comparação com a 2ª linha por Elo para `Grande lance` e oportunidade recém-oferecida pelo oponente para `Chance perdida`.
+- feat(engine): `UciEngine` envia `MultiPV 2` por padrão (`EngineOptions.multipv = 2`) e popula `second_score` e `second_uci` em `Analysis`, mantendo compatibilidade retroativa com análises antigas.
+- feat(core): migration 4 em `game_summaries` (`user_version = 4`, `SUMMARY_VERSION = 4`) adicionando 8 colunas anuláveis (`white_brilliant`, `white_great`, `white_forced`, `white_miss`, `black_brilliant`, `black_great`, `black_forced`, `black_miss`) e o gatilho `analyses_deleted`, com recálculo em `ensure_summaries` sem chamar o Stockfish.
+- feat(core,tauri): `ReviewPayload.has_multipv` e comando `reanalyse_game` para apagar a análise antiga e enfileirar a partida com prioridade na `AnalysisQueue`.
+- feat(ui): suporte às 11 classes na Revisão (`ClassBadge`, `MoveTable`, `MoveCard` exibindo `"Melhor era ..."` apenas quando há lance melhor indicado, e `EvalChart` com marcas em `Brilhante`, `Grande lance`, `Erro`, `Chance perdida` e `Capivarada`), glifo `+` em `Excelente`, renomeação de `"Capivara"` para `"Capivarada"` em toda a interface e botão **"Reanalisar"** para partidas antigas sem 2ª linha.
+- feat(ui): cartão **Distribuição de lances** no Dashboard exibindo as 11 classes em grade de 2 colunas em telas largas (e 1 coluna em telas estreitas).
+
 ## 0.5.0
 
 Tela de Dashboard com métricas por período, evolução da precisão, distribuição de lances e principais aberturas.
