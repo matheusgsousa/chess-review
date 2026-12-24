@@ -89,6 +89,14 @@ pub fn parse_pgn(text: &str) -> Result<Vec<Game>, PgnError> {
     raw.into_iter().map(|r| r.game).collect()
 }
 
+/// Lê só a primeira partida do texto; as outras, mesmo ilegíveis, não importam.
+pub fn first_game(text: &str) -> Result<Game, PgnError> {
+    read_games(text)
+        .into_iter()
+        .next()
+        .map_or(Err(PgnError::Empty), |raw| raw.game)
+}
+
 fn parse_single_game(
     tags: Vec<(String, String)>,
     movetext: &str,
@@ -144,8 +152,18 @@ fn split_blocks(text: &str) -> Vec<Block> {
     let mut games: Vec<Block> = Vec::new();
     let mut in_headers = false;
     let mut in_brace_comment = false;
-    for line in text.lines() {
+    let mut after_blank = false;
+    let mut offset = 0;
+    for raw_line in text.split_inclusive('\n') {
+        let rest = &text[offset..];
+        offset += raw_line.len();
+        let line = raw_line.trim_end_matches(['\r', '\n']);
         let t = line.trim();
+        // Comentário sem fecho: a partida seguinte começa no próximo cabeçalho.
+        if in_brace_comment && after_blank && is_header(t) && !closes_comment(rest) {
+            in_brace_comment = false;
+        }
+        after_blank = t.is_empty();
         let is_tag = !in_brace_comment && t.starts_with('[') && t.ends_with(']');
         if is_tag {
             if !in_headers {
@@ -192,6 +210,23 @@ fn split_blocks(text: &str) -> Vec<Block> {
     }
     games.retain(|(_, tags, mt)| !tags.is_empty() || !mt.trim().is_empty());
     games
+}
+
+/// `[Nome "valor"]`, e não um comando de comentário como `[%clk 0:01:00]`.
+fn is_header(line: &str) -> bool {
+    line.strip_prefix('[')
+        .and_then(|l| l.strip_suffix("\"]"))
+        .and_then(|l| l.split_once(" \""))
+        .is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// O comentário aberto antes de `rest` fecha nele. Comentários não se aninham: se
+/// outro abre primeiro, o anterior ficou sem fecho.
+fn closes_comment(rest: &str) -> bool {
+    rest.find(['{', '}'])
+        .is_some_and(|i| rest[i..].starts_with('}'))
 }
 
 fn parse_tag(line: &str) -> Option<(String, String)> {
