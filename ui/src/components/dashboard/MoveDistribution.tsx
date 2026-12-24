@@ -45,8 +45,10 @@ export function MoveDistribution({ counts, analyzedGames }: Props) {
                 <div className="dist__label">
                   <ClassBadge kind={row.kind} className="dist__badge" />
                   <span>{row.label}</span>
-                  <span className="dist__count num">{n}</span>
-                  <span className="dist__per num">{perGame} por partida</span>
+                  <span className="dist__numbers num">
+                    <span className="dist__count">{n}</span>
+                    <span className="dist__per">{perGame} por partida</span>
+                  </span>
                 </div>
                 <div className="dist__track">
                   <div

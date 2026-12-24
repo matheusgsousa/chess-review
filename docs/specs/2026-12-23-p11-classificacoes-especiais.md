@@ -87,7 +87,7 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
 - **Compatibilidade retroativa:** partidas já analisadas em versões anteriores (`0.2.x`–`0.5.0`) continuam válidas como concluídas!
   - Ao abrir o app na `0.6.0`, `SUMMARY_VERSION` sobe de `3` para `4` e `ensure_summaries` recalcula os resumos sem chamar Stockfish: `Brilhante`, `Forçado` e `Chance perdida` aparecem imediatamente; `Grande lance` fica `0` nas análises antigas sem `MultiPV 2`.
 - **`ReviewPayload` e botão "Reanalisar":**
-  - `ReviewPayload` inclui `has_multipv: bool` (verdadeiro quando a partida analisada possui `second_score` em alguma posição com 2+ lances legais, ou quando a análise foi feita com `MultiPV 2`).
+  - `ReviewPayload` inclui `has_multipv: bool` (verdadeiro quando toda posição com 2+ lances legais, inclusive a final, tem `second_score`).
   - Na tela de **Revisão**, quando `analysed && !has_multipv`, exibir uma nota discreta explicando que a partida foi analisada sem 2ª linha e um botão **"Reanalisar"** que chama `reanalyse_game`, colocando a partida com `MultiPV 2` na frente da fila `AnalysisQueue`. A análise antiga só é substituída quando a nova termina (seção 5.4).
 
 ### 2.3 Interface (Revisão, Dashboard e Tokens)
@@ -248,7 +248,7 @@ END;
   - Casos positivos e negativos para `Forced`, `Book`, `Brilliant` (sacrifício de peça vs peão, teto por Elo, vantagem material prévia `>= 6`, `ep_after < 0.45`, mate forçado, qualidade, contra-ataque, peão capturado em resposta, peça pendurada, peça já perdida, final, lance repetido, ausência de `second_score`), `Great` (único lance que salva ou que ganha, mesma faixa, gap e faixas por Elo, recaptura simples, mate em 1, xeque repetido, ausência de `second_score`), `Best`, `Excellent`, `Good`, `Inaccuracy`, `Miss` (erro anterior `prev_loss >= 0.12` / `Mate(1..=5)`, colapso para `< 0.20` continua `Blunder`), `Mistake`, `Blunder` e todas as precedências.
 - **Serviço e Fila (`crates/core/tests/service.rs`, `crates/core/tests/analyses.rs`):**
   - `compute_summary` e `get_dashboard_stats` preenchem os 11 campos de `MoveCounts` (incluindo bancos migrados da `0.5.0` sem `MultiPV 2`);
-  - `ReviewPayload.has_multipv` verdadeiro quando há 2ª linha e falso em análises antigas;
+  - `ReviewPayload.has_multipv` verdadeiro só quando toda posição com 2+ lances legais tem a 2ª linha;
   - `reanalyse_game` mantém a análise antiga até concluir a nova e coloca a partida na frente da `AnalysisQueue`.
 - **UI (`ui/src/lib/moveClass.test.ts`, `ui/src/components/review/`, `ui/src/components/dashboard/MoveDistribution.test.tsx`, `ui/src/screens/ReviewScreen.test.tsx`):**
   - 11 classes em `MOVE_CLASS` (glifo `+` para `Excellent`, `"Capivarada"` / `"Capivaradas"` / `"é uma capivarada"` para `Blunder`);

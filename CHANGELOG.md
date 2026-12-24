@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2
+
+Símbolos dos lances centralizados e ajustes visuais.
+
+- fix(ui): o símbolo de cada classe é um desenho próprio, centralizado no círculo. Antes era texto, e a posição mudava com a fonte do sistema.
+- fix(ui): em janelas médias, como 1366x768 a 125%, a tabela de Partidas não rola mais para o lado durante um lote, e **Cancelar** continua visível.
+- fix(ui): na **Distribuição de lances** do Dashboard, contagens longas descem para a segunda linha em vez de sair da coluna.
+
 ## 0.6.1
 
 Correções da 0.6.0: **Reanalisar** não perde mais a análise salva, a análise em lote recomeça limpa e as regras de **Brilhante** e **Grande lance** ficam mais próximas das descritas pelo Chess.com.
