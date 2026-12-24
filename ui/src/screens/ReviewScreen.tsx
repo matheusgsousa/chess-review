@@ -6,6 +6,7 @@ import { EvalChart } from "../components/review/EvalChart";
 import { MoveCard } from "../components/review/MoveCard";
 import { MoveTable } from "../components/review/MoveTable";
 import { PlayerBar } from "../components/review/PlayerBar";
+import { ReanalyseBox } from "../components/review/ReanalyseBox";
 import { ReviewControls } from "../components/review/ReviewControls";
 import { clocksAt, sideToMove } from "../lib/chess";
 import { formatDate, formatTimeControl, initialClockMs } from "../lib/format";
@@ -116,18 +117,7 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
                   review.resultPending ? (
                     <AnalysisBox analysis={review.analysis} resultPending={review.resultPending} />
                   ) : (
-                    <div className="review-reanalyse">
-                      <span className="review-reanalyse__note">
-                        Análise sem 2ª linha (Grandes lances).
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn--small"
-                        onClick={review.analysis.reanalyse}
-                      >
-                        Reanalisar
-                      </button>
-                    </div>
+                    <ReanalyseBox analysis={review.analysis} />
                   ))}
               </>
             ) : (
