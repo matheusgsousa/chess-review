@@ -857,13 +857,16 @@ fn rate_limit_caps_retry_after_at_60s_and_uses_5_15_45_backoff() {
 #[test]
 fn http_source_times_out_on_silent_server() {
     use std::net::TcpListener;
+    use std::sync::mpsc::channel;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let _holder = std::thread::spawn(move || {
-        // Aceita a conexão e não envia resposta até o cliente dar timeout.
-        let (_stream, _) = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(500));
+    // Aceita a conexão e a mantém aberta, sem responder, até o fim do teste: só o
+    // tempo máximo do cliente pode encerrar a espera.
+    let (test_over, until_test_over) = channel::<()>();
+    std::thread::spawn(move || {
+        let _stream = listener.accept().unwrap();
+        let _ = until_test_over.recv();
     });
 
     let http = HttpSource::with_base_url_and_timeout(
@@ -871,8 +874,15 @@ fn http_source_times_out_on_silent_server() {
         &format!("http://{addr}"),
         Duration::from_millis(100),
     );
-    let err = http.months("JogadorA").unwrap_err();
+    let (done, result) = channel();
+    std::thread::spawn(move || done.send(http.months("JogadorA")));
+
+    let err = result
+        .recv_timeout(Duration::from_secs(10))
+        .expect("o cliente continua esperando o servidor")
+        .unwrap_err();
     assert!(matches!(err, SyncError::Network(_)), "{err}");
+    drop(test_over);
 }
 
 #[test]
