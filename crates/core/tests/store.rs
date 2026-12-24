@@ -398,7 +398,7 @@ fn list_game_summaries_orders_unknown_dates_after_known_dates() {
 fn migration_3_adds_move_counts_and_recalculates_from_v2() {
     use chess_review_core::service::SUMMARY_VERSION;
 
-    assert_eq!(SUMMARY_VERSION, 4);
+    assert_eq!(SUMMARY_VERSION, 5);
 
     // Banco vazio abre em user_version == 4.
     let dir = tempfile::tempdir().unwrap();
@@ -530,7 +530,7 @@ fn migration_3_adds_move_counts_and_recalculates_from_v2() {
 }
 
 #[test]
-fn migration_4_adds_special_counts_and_delete_analysis_trigger() {
+fn migration_4_adds_special_counts_and_analyses_deleted_trigger() {
     let dir = tempfile::tempdir().unwrap();
     let empty_path = dir.path().join("empty_v4.db");
     drop(Store::open(&empty_path).unwrap());
@@ -655,8 +655,9 @@ fn migration_4_adds_special_counts_and_delete_analysis_trigger() {
     assert_eq!(ver, 3);
     assert_eq!(wb, Some(1));
 
-    // delete_analysis remove de analyses e dispara analyses_deleted limpando game_summaries.
-    store.delete_analysis(1).unwrap();
+    // Apagar de analyses dispara analyses_deleted, limpando game_summaries.
+    conn.execute("DELETE FROM analyses WHERE game_id = 1", [])
+        .unwrap();
     assert!(store.get_analysis(1).unwrap().is_none());
     let summary_count: i64 = conn
         .query_row(

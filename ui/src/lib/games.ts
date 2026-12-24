@@ -104,19 +104,18 @@ export function pendingBatchGames(filtered: GameRow[]): GameRow[] {
   );
 }
 
-/** Soma das posições restantes (ply_count + 1 menos as já analisadas nas parciais). */
+/** Posições já analisadas e o total da partida; `null` se ela não tem lances. */
+export function analysisProgress(g: GameRow): { done: number; total: number } | null {
+  if (g.ply_count === null || g.ply_count <= 0) return null;
+  return { done: g.analysis.status === "partial" ? g.analysis.done : 0, total: g.ply_count + 1 };
+}
+
+/** Soma das posições que faltam nas partidas. */
 export function remainingPositions(games: GameRow[]): number {
-  let total = 0;
-  for (const g of games) {
-    if (g.ply_count === null || g.ply_count <= 0) continue;
-    const positions = g.ply_count + 1;
-    if (g.analysis.status === "partial") {
-      total += Math.max(0, positions - g.analysis.done);
-    } else {
-      total += positions;
-    }
-  }
-  return total;
+  return games.reduce((sum, g) => {
+    const progress = analysisProgress(g);
+    return progress ? sum + Math.max(0, progress.total - progress.done) : sum;
+  }, 0);
 }
 
 export function formatEstimatedDuration(seconds: number): string {
@@ -134,7 +133,7 @@ export function formatEstimatedDuration(seconds: number): string {
 
 export function formatBatchEstimate(games: GameRow[], msPerPosition: number | null): string {
   if (msPerPosition === null || msPerPosition <= 0) {
-    return "O tempo depende do computador. Num desktop rápido, cerca de 20 s por partida.";
+    return "O tempo depende do computador. Num desktop rápido, cerca de 1 min por partida.";
   }
   const positions = remainingPositions(games);
   const seconds = (positions * msPerPosition) / 1000;

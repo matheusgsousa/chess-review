@@ -13,5 +13,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",
+    // O teste de contraste lê as cores de verdade; o resto do CSS não é processado.
+    css: { include: /tokens\.css/ },
   },
 });

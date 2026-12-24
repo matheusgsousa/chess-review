@@ -45,6 +45,16 @@ const AnalysesContext = createContext<Analyses | null>(null);
 const EVENTS_ERROR =
   "Não foi possível acompanhar o progresso das análises. Reinicie o aplicativo e tente novamente.";
 
+const failureMessage = (reason: string) => `Não foi possível concluir a análise: ${reason}`;
+
+/** A barra do lote já mostra este motivo. */
+function shownByBatch({ batch, stopped }: QueueSnapshot, gameId: number, reason: string): boolean {
+  return (
+    Boolean(stopped?.includes(reason)) ||
+    Boolean(batch?.failed.some((f) => f.game_id === gameId && f.message === reason))
+  );
+}
+
 /**
  * Dono das análises em andamento e da fila. Fica acima das telas, para que
  * trocar de tela não perca o progresso nem permita começar a mesma análise duas vezes.
@@ -98,15 +108,17 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
         } else if (outcome.kind === "cancelled") {
           next.set(game_id, { status: "cancelled" });
         } else {
-          const message = `Não foi possível concluir a análise: ${outcome.message}`;
-          next.set(game_id, { status: "failed", message });
-          setLastError(message);
+          next.set(game_id, { status: "failed", message: failureMessage(outcome.message) });
         }
       }
       return next;
     });
 
     if (ended) {
+      const { outcome } = ended;
+      if (outcome.kind === "failed" && !shownByBatch(snapshot, ended.game_id, outcome.message)) {
+        setLastError(failureMessage(outcome.message));
+      }
       setAnalysesRevision((r) => r + 1);
     }
   }, []);
@@ -132,6 +144,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
           setRuns((current) =>
             new Map(current).set(game_id, { status: "running", progress: { done, total } }),
           );
+          setQueue((current) => current && { ...current, running: { game_id, done, total } });
         }
       });
       if (!active) {
@@ -174,7 +187,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       return new Map(current).set(gameId, { status: "queued" });
     });
     enqueueAnalyses([gameId], true).catch((err) => {
-      const message = `Não foi possível concluir a análise: ${errorMessage(err)}`;
+      const message = failureMessage(errorMessage(err));
       setLastError(message);
       setRuns((current) => new Map(current).set(gameId, { status: "failed", message }));
     });
@@ -195,7 +208,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       return new Map(current).set(gameId, { status: "queued" });
     });
     reanalyseGame(gameId).catch((err) => {
-      const message = `Não foi possível concluir a análise: ${errorMessage(err)}`;
+      const message = failureMessage(errorMessage(err));
       setLastError(message);
       setRuns((current) => new Map(current).set(gameId, { status: "failed", message }));
     });

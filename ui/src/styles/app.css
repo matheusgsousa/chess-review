@@ -128,7 +128,7 @@ p {
 }
 
 .sidebar__item {
-  width: 64px;
+  width: 78px;
   padding: var(--space-2) 0;
   display: flex;
   flex-direction: column;
@@ -299,11 +299,13 @@ p {
   gap: 6px;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  white-space: nowrap;
   color: var(--color-text-muted);
 }
 
 .status-chip::before {
   content: "";
+  flex-shrink: 0;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -574,9 +576,10 @@ input[type="file"]::file-selector-button {
   cursor: not-allowed;
 }
 
+/* Numa janela estreita demais, a tabela rola em vez de cortar os botões. */
 .card--table {
   padding: 0;
-  overflow: hidden;
+  overflow-x: auto;
 }
 
 .data-table {
@@ -677,6 +680,10 @@ input[type="file"]::file-selector-button {
   text-decoration: underline;
 }
 
+.players__link .players__name {
+  max-width: 24ch;
+}
+
 .players .is-user {
   font-weight: var(--weight-bold);
   color: var(--color-text);
@@ -766,7 +773,14 @@ input[type="file"]::file-selector-button {
   .data-table--games thead th,
   .data-table--games tbody td {
     padding: 8px var(--space-2);
+  }
+
+  .data-table--games tbody td {
     font-size: var(--text-md);
+  }
+
+  .players__link .players__name {
+    max-width: 14ch;
   }
 
   .row-status-partial,
@@ -1209,6 +1223,11 @@ input[type="file"]::file-selector-button {
   font-size: var(--text-sm);
 }
 
+.review-reanalyse__kept {
+  display: block;
+  color: var(--color-text-muted);
+}
+
 .move-card {
   margin: var(--space-3);
   padding: 14px;
@@ -1608,11 +1627,18 @@ input[type="file"]::file-selector-button {
   font-size: var(--text-sm);
 }
 
-.chart__svg {
-  width: 100%;
+.chart__plot {
+  position: relative;
   flex: 1;
   min-height: 180px;
-  display: block;
+}
+
+/* Fora do fluxo: a altura dele não pode esticar o cartão que o mede. */
+.chart__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   overflow: visible;
 }
 

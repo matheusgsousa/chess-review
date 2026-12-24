@@ -415,12 +415,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete_analysis(&self, game_id: i64) -> Result<(), StoreError> {
-        self.conn
-            .execute("DELETE FROM analyses WHERE game_id = ?1", [game_id])?;
-        Ok(())
-    }
-
     pub fn get_analysis(&self, game_id: i64) -> Result<Option<Vec<Analysis>>, StoreError> {
         let json: Option<String> = self
             .conn

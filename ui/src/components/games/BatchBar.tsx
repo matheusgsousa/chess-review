@@ -1,5 +1,5 @@
 import type { GameRow, QueueSnapshot } from "../../api/tauri";
-import { formatEstimatedDuration, remainingPositions } from "../../lib/games";
+import { analysisProgress, formatEstimatedDuration, remainingPositions } from "../../lib/games";
 
 interface BatchBarProps {
   queue: QueueSnapshot | null;
@@ -16,6 +16,11 @@ export function BatchBar({ queue, games, onCancelCurrent, onCancelAll }: BatchBa
   const isFinished = batch ? batch.done + batch.failed.length >= batch.total : true;
   const isActive = Boolean(batch && !isFinished && !stopped);
 
+  // Cada motivo aparece uma vez, e o da interrupção já está no título.
+  const reasons = [...new Set(batch?.failed.map((f) => f.message))].filter(
+    (message) => !stopped?.includes(message),
+  );
+
   const runningGame = running ? games.find((g) => g.id === running.game_id) : undefined;
   const currentLabel = runningGame
     ? `${runningGame.white} vs ${runningGame.black}`
@@ -23,11 +28,15 @@ export function BatchBar({ queue, games, onCancelCurrent, onCancelAll }: BatchBa
       ? `Partida #${running.game_id}`
       : null;
 
+  // O motor só informa o total na primeira posição; até lá, vale o que a lista sabe.
+  const progress =
+    running && running.total > 0 ? running : runningGame ? analysisProgress(runningGame) : null;
+
   let remainingLabel: string | null = null;
   if (isActive && ms_per_position && ms_per_position > 0) {
     const queuedSet = new Set(queued);
     const queuedGames = games.filter((g) => queuedSet.has(g.id));
-    const runningRemaining = running && running.total > 0 ? Math.max(0, running.total - running.done) : 0;
+    const runningRemaining = progress ? Math.max(0, progress.total - progress.done) : 0;
     const totalRemaining = runningRemaining + remainingPositions(queuedGames);
     if (totalRemaining > 0) {
       remainingLabel = `Cerca de ${formatEstimatedDuration((totalRemaining * ms_per_position) / 1000)} restantes`;
@@ -47,8 +56,8 @@ export function BatchBar({ queue, games, onCancelCurrent, onCancelAll }: BatchBa
               {`${Math.min(batch.total, batch.done + batch.failed.length + (running ? 1 : 0))} de ${batch.total}`}
             </strong>
             {currentLabel && <span>{currentLabel}</span>}
-            {running && running.total > 0 && (
-              <span className="num muted">{`${running.done}/${running.total} posições`}</span>
+            {progress && (
+              <span className="num muted">{`${progress.done}/${progress.total} posições`}</span>
             )}
             {remainingLabel && <span className="muted">{remainingLabel}</span>}
           </div>
@@ -63,9 +72,9 @@ export function BatchBar({ queue, games, onCancelCurrent, onCancelAll }: BatchBa
             <strong>{`Lote interrompido: ${stopped}`}</strong>
           </div>
         )}
-        {batch && batch.failed.length > 0 && (
+        {batch && reasons.length > 0 && (
           <div className="batch-bar__failures">
-            {`${batch.failed.length} ${batch.failed.length === 1 ? "falha" : "falhas"}: ${batch.failed.map((f) => f.message).join("; ")}`}
+            {`${batch.failed.length} ${batch.failed.length === 1 ? "falha" : "falhas"}: ${reasons.join("; ")}`}
           </div>
         )}
       </div>

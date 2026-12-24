@@ -104,7 +104,7 @@ describe("lib/games", () => {
   it("formata a estimativa do lote com e sem ritmo medido", () => {
     const games = [row({ id: 1, ply_count: 59, analysis: { status: "none" } })]; // 60 posições
     expect(formatBatchEstimate(games, null)).toBe(
-      "O tempo depende do computador. Num desktop rápido, cerca de 20 s por partida.",
+      "O tempo depende do computador. Num desktop rápido, cerca de 1 min por partida.",
     );
     expect(formatBatchEstimate(games, 500)).toBe("Cerca de 30 s neste computador.");
     expect(formatBatchEstimate(games, 2_000)).toBe("Cerca de 2 min neste computador.");

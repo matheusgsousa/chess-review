@@ -20,10 +20,12 @@ export function useReview(gameId: number) {
   const [turned, setTurned] = useState(false);
   const analysis = useAnalysis(gameId);
 
-  // A análise terminou com a tela aberta: busca o resultado sem mexer no lance nem na orientação.
-  const finished = analysis.run?.status === "finished" ? analysis.run : undefined;
-  /** Análise concluída que a última busca, com sucesso ou erro, já levou em conta. */
-  const [settled, setSettled] = useState(finished);
+  // A análise terminou, foi cancelada ou falhou com a tela aberta: busca o que ficou
+  // no banco, sem mexer no lance nem na orientação.
+  const { run } = analysis;
+  const ended = run && run.status !== "queued" && run.status !== "running" ? run : undefined;
+  /** Fim de análise que a última busca, com sucesso ou erro, já levou em conta. */
+  const [settled, setSettled] = useState(ended);
 
   useEffect(() => {
     let active = true;
@@ -37,13 +39,13 @@ export function useReview(gameId: number) {
         if (!active) return;
         setError(`Erro ao carregar partida: ${errorMessage(err)}`);
       }
-      setSettled(finished);
+      setSettled(ended);
     }
     void load();
     return () => {
       active = false;
     };
-  }, [gameId, finished]);
+  }, [gameId, ended]);
 
   const total = data?.plies.length ?? 0;
   const moves = useMemo(() => {
@@ -92,7 +94,7 @@ export function useReview(gameId: number) {
     flipped: (data?.user_color === "Black") !== turned,
     analysis,
     /** A análise terminou e o resultado ainda não chegou. */
-    resultPending: finished !== settled,
+    resultPending: ended?.status === "finished" && ended !== settled,
     ...moves,
   };
 }

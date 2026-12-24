@@ -82,6 +82,35 @@ describe("AnalysisProvider", () => {
     expect(screen.getByTestId("rev")).toHaveTextContent("1");
   });
 
+  it("o progresso atualiza a partida atual também na fila", async () => {
+    let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void = () => {};
+    let emitProgress: (p: tauriApi.AnalysisProgress) => void = () => {};
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
+    vi.mocked(tauriApi.onAnalysisProgress).mockImplementation(async (handler) => {
+      emitProgress = handler;
+      return () => {};
+    });
+    function Running() {
+      const running = useAnalysisContext().queue?.running;
+      return <p>{running ? `${running.done}/${running.total}` : "parada"}</p>;
+    }
+    render(<Running />, { wrapper: AnalysisProvider });
+    await act(async () => {});
+
+    act(() => {
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1, running: { game_id: 1, done: 0, total: 0 } },
+        ended: null,
+      });
+      emitProgress({ game_id: 1, done: 7, total: 60 });
+    });
+
+    expect(screen.getByText("7/60")).toBeInTheDocument();
+  });
+
   it("remove os listeners ao desmontar", async () => {
     const unlistenQueue = vi.fn();
     const unlistenProgress = vi.fn();
@@ -182,5 +211,37 @@ describe("AnalysisProvider", () => {
     expect(screen.getByTestId("rev")).toHaveTextContent("2");
     expect(screen.getByRole("status")).toHaveTextContent("failed");
     expect(screen.getByRole("alert")).toHaveTextContent("motor encerrou");
+  });
+
+  it("falha que o lote já mostra não vira também um erro à parte", async () => {
+    let emitQueue: (e: tauriApi.AnalysisQueueEvent) => void = () => {};
+    vi.mocked(tauriApi.onAnalysisQueue).mockImplementation(async (handler) => {
+      emitQueue = handler;
+      return () => {};
+    });
+    render(<Probe gameId={1} />, { wrapper: AnalysisProvider });
+    await act(async () => {});
+
+    act(() => {
+      emitQueue({
+        snapshot: {
+          ...emptySnapshot,
+          revision: 1,
+          batch: { total: 2, done: 0, failed: [{ game_id: 1, message: "motor ausente" }] },
+        },
+        ended: { game_id: 1, outcome: { kind: "failed", message: "motor ausente" } },
+      });
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("failed");
+
+    // Individual sem motor com um lote esperando: a barra mostra o motivo.
+    act(() => {
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 2, stopped: "motor ausente" },
+        ended: { game_id: 1, outcome: { kind: "failed", message: "motor ausente" } },
+      });
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

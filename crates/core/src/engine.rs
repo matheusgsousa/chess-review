@@ -38,6 +38,9 @@ pub struct Analysis {
     pub second_uci: Option<String>,
 }
 
+/// Linhas pedidas ao motor por posição: a melhor e a segunda.
+pub const MULTIPV: u32 = 2;
+
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
     pub threads: u32,
@@ -52,7 +55,7 @@ impl Default for EngineOptions {
         Self {
             threads: 2,
             hash_mb: 128,
-            multipv: 2,
+            multipv: MULTIPV,
             response_timeout: Duration::from_secs(120),
         }
     }

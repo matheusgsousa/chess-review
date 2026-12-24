@@ -1058,20 +1058,20 @@ fn review_payload_has_multipv_and_dashboard_counts_all_11_classes() {
         .id;
     let new_evals = vec![
         Analysis {
-            score: Score::Cp(70),
+            score: Score::Cp(150),
             best_uci: "e2e4".into(),
             pv: vec![],
             depth: 18,
-            second_score: Some(Score::Cp(-70)),
+            second_score: Some(Score::Cp(-20)),
             second_uci: Some("d2d4".into()),
         },
         Analysis {
-            score: Score::Cp(-70),
+            score: Score::Cp(-150),
             best_uci: "e7e5".into(),
             pv: vec![],
             depth: 18,
-            second_score: None,
-            second_uci: None,
+            second_score: Some(Score::Cp(-170)),
+            second_uci: Some("a7a6".into()),
         },
     ];
     store.save_analysis(g_new, &new_evals).unwrap();
@@ -1107,8 +1107,8 @@ fn review_payload_has_multipv_and_dashboard_counts_all_11_classes() {
                     best_uci: "a8b8".into(),
                     pv: vec![],
                     depth: 18,
-                    second_score: None,
-                    second_uci: None,
+                    second_score: Some(Score::Cp(-20)),
+                    second_uci: Some("a8a7".into()),
                 },
             ],
         )
@@ -1132,4 +1132,57 @@ fn review_payload_has_multipv_and_dashboard_counts_all_11_classes() {
     assert_eq!(stats.move_distribution.forced, 1);
     assert_eq!(stats.move_distribution.brilliant, 0);
     assert_eq!(stats.move_distribution.miss, 0);
+}
+
+#[test]
+fn has_multipv_exige_a_segunda_linha_em_toda_posicao_com_dois_lances_legais() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.import_pgn("[White \"JogadorA\"]\n[Black \"JogadorB\"]\n\n1. e4 e5 *\n")
+        .unwrap();
+    let id = svc.list_games().unwrap()[0].id;
+    let old = Analysis {
+        score: Score::Cp(0),
+        best_uci: "e2e4".into(),
+        pv: vec![],
+        depth: 18,
+        second_score: None,
+        second_uci: None,
+    };
+    let new = Analysis {
+        second_score: Some(Score::Cp(-20)),
+        second_uci: Some("a2a3".into()),
+        ..old.clone()
+    };
+
+    // Parcial de antes do MultiPV, concluída depois dele: ainda oferece Reanalisar.
+    store
+        .save_analysis(id, &[old, new.clone(), new.clone()])
+        .unwrap();
+    assert!(!svc.get_review(id).unwrap().has_multipv);
+
+    store
+        .save_analysis(id, &[new.clone(), new.clone(), new])
+        .unwrap();
+    assert!(svc.get_review(id).unwrap().has_multipv);
+}
+
+#[test]
+fn partida_salva_com_outras_engolidas_no_pgn_continua_abrindo() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    // Até a 0.6.0, um comentário sem fecho guardava as partidas seguintes junto; aqui
+    // a segunda tem um lance ilegal.
+    let pgn = "[White \"JogadorA\"]\n\n1. e4 {sem fecho\n\n[White \"JogadorB\"]\n\n1. e5 *\n";
+    let headers = chess_review_core::pgn::Headers {
+        white: "JogadorA".into(),
+        ..Default::default()
+    };
+    store.insert_game_if_new("chave", &headers, pgn).unwrap();
+
+    let games = svc.list_games().unwrap();
+    assert_eq!(games[0].ply_count, Some(1));
+    assert_eq!(svc.get_review(games[0].id).unwrap().plies.len(), 1);
 }

@@ -161,3 +161,24 @@ fn parses_digit_castling_and_en_passant_in_fen() {
         Err(PgnError::InvalidFen { game: 1 })
     ));
 }
+
+#[test]
+fn comentario_sem_fecho_nao_engole_as_partidas_seguintes() {
+    let pgn = "[White \"JogadorA\"]\n\n1. e4 {sem fecho\n\n\
+               [White \"JogadorB\"]\n\n1. d4 {[%clk 0:01:00]} d5 *\n\n\
+               [White \"JogadorC\"]\n\n1. c4 *\n";
+    let games = parse_pgn(pgn).unwrap();
+    let whites: Vec<&str> = games.iter().map(|g| g.headers.white.as_str()).collect();
+    assert_eq!(whites, ["JogadorA", "JogadorB", "JogadorC"]);
+    let plies: Vec<usize> = games.iter().map(|g| g.moves.len()).collect();
+    assert_eq!(plies, [1, 2, 1]);
+}
+
+#[test]
+fn cabecalho_dentro_de_comentario_fechado_nao_comeca_outra_partida() {
+    let pgn = "[White \"JogadorA\"]\n\n1. e4 {copiado:\n\n[White \"JogadorB\"]\n\n1. d4} e5 {[%clk 0:01:00]} *\n";
+    let games = parse_pgn(pgn).unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].headers.white, "JogadorA");
+    assert_eq!(games[0].moves.len(), 2);
+}

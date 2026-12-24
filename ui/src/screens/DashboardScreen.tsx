@@ -36,9 +36,10 @@ export function DashboardScreen({
 }: Props) {
   const sync = useSync();
   const analysis = useAnalysisContext();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
+  /** Últimos números recebidos, com o período a que pertencem. */
+  const [loaded, setLoaded] = useState<{ range: DashboardRange; stats: DashboardStats } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ range: DashboardRange; message: string } | null>(null);
   const reqSeq = useRef(0);
 
   useEffect(() => {
@@ -47,17 +48,22 @@ export function DashboardScreen({
     getDashboardStats(range)
       .then((data) => {
         if (id !== reqSeq.current) return;
-        setStats(data);
-        setError(null);
+        setLoaded({ range, stats: data });
+        setFailure(null);
       })
       .catch((err) => {
         if (id !== reqSeq.current) return;
-        setError(`Erro ao carregar o dashboard: ${errorMessage(err)}`);
+        setFailure({ range, message: `Erro ao carregar o dashboard: ${errorMessage(err)}` });
       })
       .finally(() => {
         if (id === reqSeq.current) setLoading(false);
       });
   }, [range, sync.gamesRevision, analysis.analysesRevision]);
+
+  // Números de um período nunca ficam sob o rótulo de outro. Ao recarregar o mesmo
+  // período, os atuais continuam na tela.
+  const stats = loaded?.range === range ? loaded.stats : null;
+  const error = failure?.range === range ? failure.message : null;
 
   const decided = stats ? stats.wins + stats.draws + stats.losses : 0;
   const overallWinrate = stats && decided > 0 ? (stats.wins / decided) * 100 : null;
@@ -83,7 +89,11 @@ export function DashboardScreen({
         </div>
       )}
 
-      {loading && !stats && <div className="empty-inline">Carregando indicadores...</div>}
+      {loading && !stats && (
+        <div role="status" className="empty-inline">
+          Carregando indicadores...
+        </div>
+      )}
 
       {stats && !stats.has_user && (
         <div className="empty-state">

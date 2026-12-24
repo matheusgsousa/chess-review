@@ -270,4 +270,51 @@ describe("DashboardScreen", () => {
     await user.click(screen.getByRole("button", { name: "Tudo" }));
     expect(onRangeChange).toHaveBeenCalledWith("all");
   });
+
+  describe("troca de período", () => {
+    const tree = (range: tauriApi.DashboardRange) => (
+      <SyncProvider>
+        <AnalysisProvider>
+          <DashboardScreen
+            range={range}
+            onRangeChange={vi.fn()}
+            onOpenGame={vi.fn()}
+            onOpenGames={vi.fn()}
+            onOpenSettings={vi.fn()}
+          />
+        </AnalysisProvider>
+      </SyncProvider>
+    );
+
+    it("indica o carregamento até chegarem os números do período novo", async () => {
+      vi.mocked(tauriApi.getDashboardStats).mockResolvedValueOnce(statsFixture());
+      const { rerender } = render(tree("30d"));
+      await screen.findByText("Total de partidas");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+      let deliver!: (stats: tauriApi.DashboardStats) => void;
+      vi.mocked(tauriApi.getDashboardStats).mockReturnValueOnce(
+        new Promise((resolve) => (deliver = resolve)),
+      );
+      rerender(tree("all"));
+      expect(await screen.findByRole("status")).toHaveTextContent("Carregando indicadores...");
+
+      await act(async () => deliver(statsFixture({ total_games: 777 })));
+      expect(screen.getByText("777")).toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("se falhar, não deixa os números do período anterior sob o rótulo do novo", async () => {
+      vi.mocked(tauriApi.getDashboardStats)
+        .mockResolvedValueOnce(statsFixture())
+        .mockRejectedValueOnce("banco ocupado");
+      const { rerender } = render(tree("30d"));
+      await screen.findByText("Total de partidas");
+
+      rerender(tree("all"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("banco ocupado");
+      expect(screen.queryByText("Total de partidas")).not.toBeInTheDocument();
+    });
+  });
 });

@@ -36,7 +36,7 @@
 
   /* Classificação de lances */
   --move-brilliant: #1bada6;
-  --move-great: #5c8bb0;
+  --move-great: #6493b9;
   --move-best: #81b64c;
   --move-excellent: #81b64c;
   --move-good: #95b776;
@@ -69,7 +69,7 @@
   --shadow-badge: 0 2px 6px rgba(0, 0, 0, 0.5);
 
   /* Layout */
-  --sidebar-width: 72px;
+  --sidebar-width: 84px;
   --review-panel-width: 400px;   /* faixa 380–420 */
   --player-bar-height: 44px;
   --eval-bar-width: 28px;

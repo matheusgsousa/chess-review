@@ -6,7 +6,7 @@ use crate::chesscom::{
 };
 use crate::classify::{classify, ClassifyError, MoveClass, PlyReview};
 use crate::engine::{Analysis, Engine, EngineError, Limit, Score};
-use crate::pgn::{parse_pgn, Color, Game, PgnError};
+use crate::pgn::{first_game, Color, Game, PgnError};
 use crate::store::{
     import_pgn as store_import_pgn, GameSummaryRow, ImportReport, Store, StoreError, SummaryOutput,
 };
@@ -53,7 +53,7 @@ impl Default for Settings {
     }
 }
 
-pub const SUMMARY_VERSION: u32 = 4;
+pub const SUMMARY_VERSION: u32 = 5;
 const SUMMARY_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -609,53 +609,74 @@ impl<'a> AppService<'a> {
             .map(|_| ())
     }
 
-    /// Analisa a partida e devolve quantas posições novas foram analisadas nesta rodada.
+    /// Analisa o que falta da partida e devolve quantas posições novas foram
+    /// analisadas nesta rodada. Se parar no meio, salva o que já foi feito.
     pub fn analyse_game_measured(
         &self,
         game_id: i64,
         engine: &mut dyn Engine,
         cancel: Arc<AtomicBool>,
-        mut on_progress: impl FnMut(usize, usize),
+        on_progress: impl FnMut(usize, usize),
     ) -> Result<usize, ServiceError> {
-        let (game, _pgn) = self.load_game(game_id)?;
-        let fens = collect_fens(&game);
-        let total = fens.len();
-
-        let existing = self.store.get_analysis(game_id)?;
-        if let Some(ref evals) = existing {
-            if evals.len() == total {
-                return Ok(0);
-            }
+        let fens = collect_fens(&self.load_game(game_id)?.0);
+        let saved = self.store.get_analysis(game_id)?.unwrap_or_default();
+        if saved.len() == fens.len() {
+            return Ok(0);
         }
-
-        let settings = self.get_settings()?;
-        let limit = Limit::Depth(settings.depth);
-        let mut evals = existing.filter(|e| e.len() < total).unwrap_or_default();
+        let mut evals = if saved.len() < fens.len() {
+            saved
+        } else {
+            Vec::new()
+        };
         let initial_len = evals.len();
+        let result = self.analyse_positions(&fens, &mut evals, engine, &cancel, on_progress);
+        match result {
+            Ok(()) => self.store.save_analysis(game_id, &evals)?,
+            Err(ServiceError::Cancelled) if !evals.is_empty() => {
+                self.store.save_analysis(game_id, &evals)?
+            }
+            Err(_) if !evals.is_empty() => {
+                let _ = self.store.save_analysis(game_id, &evals);
+            }
+            Err(_) => {}
+        }
+        result.map(|()| evals.len() - initial_len)
+    }
 
-        for fen in &fens[initial_len..] {
+    /// Analisa a partida do zero. A análise salva só é trocada quando a nova termina:
+    /// se parar no meio, a antiga continua inteira e o que foi feito se perde.
+    pub fn reanalyse_game_measured(
+        &self,
+        game_id: i64,
+        engine: &mut dyn Engine,
+        cancel: Arc<AtomicBool>,
+        on_progress: impl FnMut(usize, usize),
+    ) -> Result<usize, ServiceError> {
+        let fens = collect_fens(&self.load_game(game_id)?.0);
+        let mut evals = Vec::new();
+        self.analyse_positions(&fens, &mut evals, engine, &cancel, on_progress)?;
+        self.store.save_analysis(game_id, &evals)?;
+        Ok(evals.len())
+    }
+
+    /// Completa `evals` com as posições de `fens` que faltam, sem gravar nada.
+    fn analyse_positions(
+        &self,
+        fens: &[String],
+        evals: &mut Vec<Analysis>,
+        engine: &mut dyn Engine,
+        cancel: &AtomicBool,
+        mut on_progress: impl FnMut(usize, usize),
+    ) -> Result<(), ServiceError> {
+        let limit = Limit::Depth(self.get_settings()?.depth);
+        for fen in &fens[evals.len()..] {
             if cancel.load(Ordering::Relaxed) {
-                if !evals.is_empty() {
-                    self.store.save_analysis(game_id, &evals)?;
-                }
                 return Err(ServiceError::Cancelled);
             }
-            match analyse_position(engine, fen, limit) {
-                Ok(analysis) => {
-                    evals.push(analysis);
-                    on_progress(evals.len(), total);
-                }
-                Err(err) => {
-                    if !evals.is_empty() {
-                        let _ = self.store.save_analysis(game_id, &evals);
-                    }
-                    return Err(err.into());
-                }
-            }
+            evals.push(analyse_position(engine, fen, limit)?);
+            on_progress(evals.len(), fens.len());
         }
-
-        self.store.save_analysis(game_id, &evals)?;
-        Ok(evals.len() - initial_len)
+        Ok(())
     }
 
     /// Partida e o PGN de onde ela saiu.
@@ -664,11 +685,7 @@ impl<'a> AppService<'a> {
             .store
             .game_pgn(game_id)?
             .ok_or(ServiceError::NotFound(game_id))?;
-        let mut games = parse_pgn(&pgn)?;
-        if games.is_empty() {
-            return Err(ServiceError::NotFound(game_id));
-        }
-        Ok((games.remove(0), pgn))
+        Ok((first_game(&pgn)?, pgn))
     }
 
     fn build_review_payload(
@@ -718,14 +735,13 @@ impl<'a> AppService<'a> {
             })
             .collect();
 
+        // Sem segunda linha só ficam as posições de lance único e o fim da partida.
         let has_multipv = analysed
-            && evals.is_some_and(|e| {
-                e[..game.moves.len().min(e.len())]
-                    .iter()
-                    .any(|a| a.second_score.is_some())
-                    || game.moves.iter().all(|m| {
-                        position_of(&m.fen_before).is_some_and(|p| p.legal_moves().len() < 2)
-                    })
+            && evals.is_some_and(|evals| {
+                collect_fens(game).iter().zip(evals).all(|(fen, eval)| {
+                    eval.second_score.is_some()
+                        || position_of(fen).is_some_and(|p| p.legal_moves().len() < 2)
+                })
             });
 
         Ok(ReviewPayload {
@@ -798,10 +814,7 @@ fn empty_summary(analysed_positions: u32) -> SummaryOutput {
 }
 
 fn compute_summary(pgn: &str, evals_json: Option<&str>, book: &OpeningBook) -> SummaryOutput {
-    let Ok(mut games) = parse_pgn(pgn) else {
-        return empty_summary(0);
-    };
-    let Some(game) = games.drain(..).next() else {
+    let Ok(game) = first_game(pgn) else {
         return empty_summary(0);
     };
     let ply_count = Some(game.moves.len() as u32);

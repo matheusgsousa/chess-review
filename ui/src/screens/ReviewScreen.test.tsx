@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
@@ -550,6 +550,50 @@ describe("Revisão: análise", () => {
     await userEvent.click(reanalyseBtn);
 
     expect(tauriApi.reanalyseGame).toHaveBeenCalledWith(1);
+  });
+
+  const reanalyseEnds = async (outcome: tauriApi.Outcome) => {
+    vi.mocked(tauriApi.reanalyseGame).mockResolvedValue();
+    await userEvent.click(move("Reanalisar"));
+    await act(async () =>
+      emitQueue({
+        snapshot: { ...emptySnapshot, revision: 1 },
+        ended: { game_id: 1, outcome },
+      }),
+    );
+  };
+
+  it("reanálise que falha mostra o motivo e mantém a análise antiga e o botão", async () => {
+    cleanup();
+    await openReview({ ...analysedPayload, has_multipv: false });
+    await reanalyseEnds({ kind: "failed", message: "Stockfish não encontrado" });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Stockfish não encontrado");
+    expect(screen.getByRole("alert")).toHaveTextContent("A análise anterior continua salva.");
+    expect(screen.getByTestId("eval-point-0")).toBeInTheDocument();
+    expect(move("Reanalisar")).toBeEnabled();
+  });
+
+  it("reanálise cancelada avisa que a análise antiga foi mantida", async () => {
+    cleanup();
+    await openReview({ ...analysedPayload, has_multipv: false });
+    await reanalyseEnds({ kind: "cancelled" });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Reanálise cancelada. A análise anterior continua salva.",
+    );
+    expect(move("Reanalisar")).toBeEnabled();
+  });
+
+  it("ao cancelar ou falhar, busca de novo o que está no banco", async () => {
+    cleanup();
+    await openReview({ ...analysedPayload, has_multipv: false });
+    vi.mocked(tauriApi.getReview).mockResolvedValue(unanalysedPayload);
+
+    await reanalyseEnds({ kind: "cancelled" });
+
+    expect(await screen.findByRole("button", { name: "Analisar partida" })).toBeInTheDocument();
+    expect(screen.queryByTestId("eval-point-0")).not.toBeInTheDocument();
   });
 
   it("não exibe botão Reanalisar quando has_multipv é verdadeiro", async () => {
