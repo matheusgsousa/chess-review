@@ -14,6 +14,7 @@ Rascunhos, scripts de investigação e o `handoff.md` não entram aqui. Eles fic
 | [P8: Visual novo, barra lateral e Revisão](2026-12-23-p8-redesign-revisao.md) | Concluído, com itens não verificados no app real |
 | [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Concluído |
 | [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Concluído |
+| [P11: Classificações especiais e Capivarada](2026-12-23-p11-classificacoes-especiais.md) | Aguardando aprovação |
 
 ## Template de plano
 
