@@ -131,10 +131,12 @@ pub fn classify(
                 material_diff(p, ply.color) < 6 && (only_good_move || !is_endgame(p))
             })
             && is_piece_sacrifice(pos_before.as_ref(), pos_after.as_ref(), &ply.uci)
+            && !is_repeated(game, i)
         {
             MoveClass::Brilliant
         } else if engine_approved
             && only_good_move
+            && !is_repeated(game, i)
             && !is_simple_recapture(game, i)
             && !pos_after.as_ref().is_some_and(|p| p.is_checkmate())
         {
@@ -291,6 +293,20 @@ fn is_simple_recapture(game: &Game, i: usize) -> bool {
     i > 0 && recaptured.is_some() && recaptured == capture_square(&game.moves[i - 1])
 }
 
+/// O mesmo lance já foi jogado antes na partida, na mesma posição.
+fn is_repeated(game: &Game, i: usize) -> bool {
+    let ply = &game.moves[i];
+    game.moves[..i].iter().any(|earlier| {
+        earlier.uci == ply.uci
+            && position_key(&earlier.fen_before).eq(position_key(&ply.fen_before))
+    })
+}
+
+/// Tabuleiro, vez, roque e en passant da FEN, sem os contadores de lances.
+fn position_key(fen: &str) -> impl Iterator<Item = &str> {
+    fen.split(' ').take(4)
+}
+
 fn is_miss(
     i: usize,
     evals: &[Analysis],
@@ -384,14 +400,15 @@ fn see_capture(pos_after: &Chess, mv: &Move) -> i32 {
     piece_value(victim) + promo_gain - reply
 }
 
-/// O que o oponente ganha com a captura `mv`, já descontada a nossa melhor captura em resposta,
-/// na mesma casa ou em outra. Dar mate em resposta não devolve material, por isso não desconta.
+/// O que o oponente ganha com a captura `mv`, já descontada a melhor peça (N, B, R ou Q) que
+/// capturamos em resposta, na mesma casa ou em outra. Capturar um peão ou dar mate não desconta.
 fn net_gain(pos_after: &Chess, mv: &Move) -> i32 {
     let mut next = pos_after.clone();
     next.play_unchecked(*mv);
     let regained = next
         .legal_moves()
         .iter()
+        .filter(|reply| reply.capture().is_some_and(is_major_or_minor))
         .map(|reply| see_capture(&next, reply))
         .max()
         .unwrap_or(0)

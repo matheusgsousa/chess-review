@@ -11,6 +11,13 @@ Uma entrada por decisão relevante, mais recentes no topo:
 **Consequências.** <o que muda, o que fica mais difícil>
 ```
 
+## 2026-12-24: Regras próprias para Brilhante e Grande lance
+
+**Contexto.** O Chess.com descreve Brilhante e Grande lance em artigos de ajuda, mas não publica limiares nem trata de todos os casos. Na 0.6.0, trocas e contra-ataques viravam Brilhante, e o sacrifício que forçava o mate não.
+**Decisão.** Seguir os artigos no que eles dizem e completar com escolhas nossas: limiares e faixas de resultado por Elo, definição de final, desconto só da peça recuperada em resposta, e excluir de Grande lance a recaptura simples e o mate em 1, e dos dois o lance repetido na mesma posição. As regras completas estão na [spec P11](../specs/2026-12-23-p11-classificacoes-especiais.md), seção 2.1.
+**Alternativas descartadas.** Ajustar os limiares até acertar uma amostra de partidas (decora a amostra e piora o resto); descontar também o peão capturado em resposta (nega sacrifícios de peça por peão).
+**Consequências.** As classes podem diferir das do Chess.com. Mudar a regra exige subir `SUMMARY_VERSION`, e o recálculo não usa o motor.
+
 ## 2026-12-23: Fila de análises (`AnalysisQueue`) no core em vez da UI
 
 **Contexto.** A análise em lote permite enfileirar dezenas ou centenas de partidas, e o usuário ainda pode abrir uma partida específica para análise individual ou iniciar uma atualização do app (P7) durante o processo.

@@ -493,3 +493,58 @@ fn sem_a_segunda_linha_vale_o_teto_antigo_e_nada_se_afirma_sobre_o_lance_unico()
     let sem_damas = "r5k1/5ppp/8/8/8/3B4/5PPP/3R2K1 w - - 0 1";
     assert_eq!(class(sem_damas, "1. Bxh7+ *", 120), MoveClass::Best);
 }
+
+#[test]
+fn capturar_um_peao_em_resposta_nao_desfaz_o_sacrificio() {
+    // 8. Bxh7+ Kxh7 9. cxb5 recupera só um peão, em outra casa.
+    let fen = "r1bq1rk1/p1p2ppp/2n1pn2/1p1p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 8";
+    let before = an2(Score::Cp(120), "d3h7", Score::Cp(60));
+    let class = first_move_class(fen, "8. Bxh7+ *", Some(1500), before, Score::Cp(-120));
+    assert_eq!(class, MoveClass::Brilliant);
+}
+
+/// Classes das brancas na partida, com a mesma avaliação antes de cada lance delas.
+fn white_classes(fen: &str, movetext: &str, second: Score) -> Vec<MoveClass> {
+    let g = game_with_fen_and_elos(fen, movetext, Some(1500), Some(1500));
+    let mut evals: Vec<_> = g
+        .moves
+        .iter()
+        .map(|m| an2(Score::Cp(0), &m.uci, second))
+        .collect();
+    evals.push(an(0, ""));
+    let review = classify(&g, &evals, &OpeningBook::empty()).unwrap();
+    review.plies.iter().step_by(2).map(|p| p.class).collect()
+}
+
+#[test]
+fn repetir_o_lance_na_mesma_posicao_nao_e_outro_grande_lance() {
+    // Xeque perpétuo: o terceiro lance repete o primeiro, na mesma posição.
+    let classes = white_classes(
+        "8/5pk1/8/7Q/8/8/5PPP/6K1 w - - 0 1",
+        "1. Qg5+ Kh7 2. Qh5+ Kg7 3. Qg5+ *",
+        Score::Cp(-300),
+    );
+    assert_eq!(
+        classes,
+        [MoveClass::Great, MoveClass::Great, MoveClass::Best]
+    );
+}
+
+#[test]
+fn repetir_o_sacrificio_na_mesma_posicao_nao_e_outro_brilhante() {
+    // O bispo é oferecido em h7, recusado, volta e é oferecido de novo.
+    let fen = "r1bq1rk1/ppp2pp1/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 8";
+    let classes = white_classes(fen, "8. Bh7+ Kh8 9. Bd3 Kg8 10. Bh7+ *", Score::Cp(-10));
+    assert_eq!(
+        classes,
+        [MoveClass::Brilliant, MoveClass::Best, MoveClass::Best]
+    );
+
+    // Mesmo tabuleiro, mas sem o direito de roque: é outra posição.
+    let classes = white_classes(
+        fen,
+        "8. Bh7+ Kh8 9. Bd3 Kg8 10. Ke2 Kh8 11. Ke1 Kg8 12. Bh7+ *",
+        Score::Cp(-10),
+    );
+    assert_eq!(classes[4], MoveClass::Brilliant);
+}

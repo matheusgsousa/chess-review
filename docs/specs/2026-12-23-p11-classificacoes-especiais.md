@@ -36,9 +36,10 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
        - Sem Elo no PGN (fallback): `0.90`
      - Sem vantagem material prévia `>= +6` pontos na posição antes do lance (`Q=9, R=5, B=3, N=3, P=1`).
    - **Bom sacrifício de peça** (*good piece sacrifice*): cavalo (`N`), bispo (`B`), torre (`R`) ou dama (`Q`), **nunca apenas peão**, com perda líquida `>= 2` pontos. A qualidade (torre por cavalo ou bispo) conta.
-     - A perda líquida é a melhor captura do oponente, menos o que o lance jogado capturou, menos a nossa melhor captura em resposta, em qualquer casa. Se recuperamos o material, é troca ou contra-ataque. Dar mate em resposta não recupera material: continua sacrifício.
+     - A perda líquida é a melhor captura do oponente, menos o que o lance jogado capturou, menos a melhor **peça** (`N/B/R/Q`) que capturamos em resposta, em qualquer casa. Se recuperamos o material, é troca ou contra-ataque. Capturar um peão ou dar mate em resposta não desconta: continua sacrifício. O peão capturado pelo próprio lance jogado desconta.
      - A peça pode ser a que se moveu ou outra, deixada pendurada. A pendurada só conta se podia ser salva: existe um lance legal depois do qual nenhuma peça se perde por 2 pontos ou mais, **sem** descontar o que esse lance captura.
    - **No final**, o sacrifício precisa também ser o único lance bom, com o critério do `Great` (faixa do resultado e diferença mínima). Final é a posição sem damas, ou com no máximo 13 pontos em peças, sem contar peões, de cada lado. Fora do final, pode ser um de vários lances bons. Sem 2ª linha, não há Brilhante no final, porque não dá para saber se o lance é o único.
+   - Não conta o **lance repetido**: o mesmo lance, na mesma posição (tabuleiro, vez, roque e en passant), já jogado antes na partida. Vale também para `Great`, por exemplo num xeque perpétuo. É escolha nossa: os artigos não falam disso.
 4. **`Great`** (`!`, azul `#6493b9` / `--move-great`, label `"Grande lance"`, plural `"Grandes lances"`, frase `"é um grande lance"`):
    - Fora do livro, não forçado e não `Brilliant`;
    - Aprovado pelo motor: `ply.uci == best_uci || loss <= 0.02`;
@@ -53,9 +54,9 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
        | sem Elo | `0.17` | `0.67` (cerca de +1,2) | `0.33` | `0.17` |
 
      - Com Elo baixo, a faixa da igualdade é mais estreita, e mais lances contam.
-     - Não conta a **recaptura simples** (captura na mesma casa em que o oponente acabou de capturar) nem o **mate em 1**. As duas exclusões são escolha nossa: os artigos do Chess.com não falam delas para Grande lance. O mais próximo é a frase "simple recaptures don't count", dita sobre Brilhante.
+     - Não conta a **recaptura simples** (captura na mesma casa em que o oponente acabou de capturar) nem o **mate em 1**, nem o lance repetido (como no `Brilliant`). As exclusões são escolha nossa: os artigos do Chess.com não falam delas para Grande lance. O mais próximo é a frase "simple recaptures don't count", dita sobre Brilhante.
    - Referências das regras de `Brilliant` e `Great`:
-     - <https://support.chess.com/en/articles/8572705>: o Brilhante é um bom sacrifício de peça, melhor ou quase melhor lance, que não deixa a posição ruim e sem o qual ela não estaria totalmente ganha; o Grande lance é crítico para o resultado (de perdida para igual, de igual para ganha, ou o único lance bom). Os dois são mais generosos com iniciantes.
+     - <https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc>: o Brilhante é um bom sacrifício de peça, melhor ou quase melhor lance, que não deixa a posição ruim e sem o qual ela não estaria totalmente ganha; o Grande lance é crítico para o resultado (de perdida para igual, de igual para ganha, ou o único lance bom). Os dois são mais generosos com iniciantes.
      - <https://www.chess.com/article/view/how-to-play-a-brilliant-move>: no final, o sacrifício tem de ser o único lance bom; fora dele, pode ser um de vários.
      - Os limiares, as faixas e a definição de final são nossos. O Chess.com não publica os dele.
 5. **`Best`** (`★`, verde `#81b64c` / `--move-best`, label `"Melhor"`, plural `"Melhor"`, frase `"é o melhor"`):
@@ -114,8 +115,8 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
 
 1. Todas as 11 variantes de `MoveClass` existem em `crates/core` e `ui/src/`, com precedência correta (`Forced` antes de `Book` e `Best`; `Brilliant` antes de `Great`, `Best` e `Excellent`; `Great` antes de `Best` e `Excellent`; `Miss` antes de `Mistake` e `Blunder`).
 2. `Forced` detecta posições com exatamente 1 lance legal e usa `effective_loss = 0.0`.
-3. `Brilliant` exige sacrifício de peça (`N/B/R/Q`, nunca apenas peão) com perda líquida `>= 2` pontos, contada a nossa melhor captura em resposta; peça pendurada que podia ser salva; `ply.uci == best_uci || loss <= 0.02`; `ep_after >= 0.45` sem levar mate; EP da alternativa até o teto por Elo (`0.95`/`0.92`/`0.88`/`0.84`/fallback `0.90`), ou `ep_before` quando não há 2ª linha; vantagem material prévia `< 6`; e, no final, ser o único lance bom.
-4. `Great` exige 2ª linha, o lance jogado numa faixa de resultado melhor que a da alternativa, diferença mínima de EP por Elo (`0.15`/`0.18`/`0.20`/fallback `0.17`), não ser recaptura simples nem mate em 1, e não ser `Forced`/`Book`/`Brilliant`.
+3. `Brilliant` exige sacrifício de peça (`N/B/R/Q`, nunca apenas peão) com perda líquida `>= 2` pontos, descontada só a peça recuperada em resposta; peça pendurada que podia ser salva; `ply.uci == best_uci || loss <= 0.02`; `ep_after >= 0.45` sem levar mate; EP da alternativa até o teto por Elo (`0.95`/`0.92`/`0.88`/`0.84`/fallback `0.90`), ou `ep_before` quando não há 2ª linha; vantagem material prévia `< 6`; não repetir um lance já jogado na mesma posição; e, no final, ser o único lance bom.
+4. `Great` exige 2ª linha, o lance jogado numa faixa de resultado melhor que a da alternativa, diferença mínima de EP por Elo (`0.15`/`0.18`/`0.20`/fallback `0.17`), não ser recaptura simples, mate em 1 nem lance repetido na mesma posição, e não ser `Forced`/`Book`/`Brilliant`.
 5. `Miss` exige `loss > 0.10`, erro anterior do oponente (`i >= 1`, `prev_loss >= 0.12` com `ep_before >= 0.65`, ou `Score::Mate(1..=5)` recém-disponível) e `ep_after >= 0.30`; colapso para `< 0.20` ou mate contra continua `Blunder`.
 6. `Excellent` usa o glifo `+` e `Blunder` exibe `"Capivarada"` / `"Capivaradas"` / `"é uma capivarada"` em toda a UI.
 7. `UciEngine` envia `setoption name MultiPV value 2` por padrão e popula `second_score` e `second_uci`; análises antigas sem esses campos desserializam sem erro.
@@ -244,7 +245,7 @@ END;
   - `banco_de_dados.rs` falha se `docs/banco-de-dados.md` divergir do esquema após a Migration 4 e passa quando sincronizado.
 - **Motor e Classificação (`crates/core/tests/engine.rs`, `crates/core/tests/classify.rs`):**
   - Parser UCI extrai `multipv 1` e `multipv 2` (`second_score`, `second_uci`); desserialização de JSON antigo sem esses campos funciona;
-  - Casos positivos e negativos para `Forced`, `Book`, `Brilliant` (sacrifício de peça vs peão, teto por Elo, vantagem material prévia `>= 6`, `ep_after < 0.45`, mate forçado, qualidade, contra-ataque, peça pendurada, peça já perdida, final, ausência de `second_score`), `Great` (único lance que salva ou que ganha, mesma faixa, gap e faixas por Elo, recaptura simples, mate em 1, ausência de `second_score`), `Best`, `Excellent`, `Good`, `Inaccuracy`, `Miss` (erro anterior `prev_loss >= 0.12` / `Mate(1..=5)`, colapso para `< 0.20` continua `Blunder`), `Mistake`, `Blunder` e todas as precedências.
+  - Casos positivos e negativos para `Forced`, `Book`, `Brilliant` (sacrifício de peça vs peão, teto por Elo, vantagem material prévia `>= 6`, `ep_after < 0.45`, mate forçado, qualidade, contra-ataque, peão capturado em resposta, peça pendurada, peça já perdida, final, lance repetido, ausência de `second_score`), `Great` (único lance que salva ou que ganha, mesma faixa, gap e faixas por Elo, recaptura simples, mate em 1, xeque repetido, ausência de `second_score`), `Best`, `Excellent`, `Good`, `Inaccuracy`, `Miss` (erro anterior `prev_loss >= 0.12` / `Mate(1..=5)`, colapso para `< 0.20` continua `Blunder`), `Mistake`, `Blunder` e todas as precedências.
 - **Serviço e Fila (`crates/core/tests/service.rs`, `crates/core/tests/analyses.rs`):**
   - `compute_summary` e `get_dashboard_stats` preenchem os 11 campos de `MoveCounts` (incluindo bancos migrados da `0.5.0` sem `MultiPV 2`);
   - `ReviewPayload.has_multipv` verdadeiro quando há 2ª linha e falso em análises antigas;

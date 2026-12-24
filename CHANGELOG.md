@@ -5,8 +5,9 @@
 Correções da 0.6.0: **Reanalisar** não perde mais a análise salva, a análise em lote recomeça limpa e as regras de **Brilhante** e **Grande lance** ficam mais próximas das descritas pelo Chess.com.
 
 - fix(core): a reanálise só troca a análise salva quando termina. Cancelar, falha do motor, outra partida na frente, pausa para atualização e fechar o app mantêm a antiga, e pedir de novo durante a reanálise não a recomeça. A Revisão mostra a falha e o cancelamento.
-- fix(core): regras de `Brilhante`: o teto por Elo vale para a alternativa ao lance (o sacrifício que força o mate conta), o material recuperado na resposta desconta do sacrifício, a peça já perdida não conta e, no final, o lance precisa ser o único bom.
+- fix(core): regras de `Brilhante`: o teto por Elo vale para a alternativa ao lance (o sacrifício que força o mate conta), a peça recuperada na resposta desconta do sacrifício (um peão, não), a peça já perdida não conta e, no final, o lance precisa ser o único bom.
 - fix(core): regras de `Grande lance`: o lance precisa mudar o resultado (de perdida para igual, ou de igual para ganha), com faixas por Elo. Recaptura simples e mate em 1 não contam.
+- fix(core): repetir o mesmo lance na mesma posição, como num xeque perpétuo, não conta de novo como `Brilhante` nem como `Grande lance`.
 - fix(core): `SUMMARY_VERSION = 5`: os números das partidas já analisadas são recalculados ao abrir o app, sem o Stockfish.
 - fix(core): um lote depois de outro interrompido começa do zero, e uma análise individual não prende mais a barra do lote.
 - fix(core): o ritmo que estima o tempo do lote considera o `MultiPV 2` e é recalculado ao salvar as configurações.
