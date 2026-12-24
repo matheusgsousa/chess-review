@@ -103,12 +103,33 @@ export function ReviewScreen({ gameId, onBack }: ReviewScreenProps) {
           )}
           {review.total > 0 &&
             (data.analysed ? (
-              <EvalChart
-                plies={data.plies}
-                initialEval={data.initial_eval}
-                current={ply}
-                onSelect={review.goTo}
-              />
+              <>
+                <EvalChart
+                  plies={data.plies}
+                  initialEval={data.initial_eval}
+                  current={ply}
+                  onSelect={review.goTo}
+                />
+                {!data.has_multipv &&
+                  (review.analysis.run?.status === "running" ||
+                  review.analysis.run?.status === "queued" ||
+                  review.resultPending ? (
+                    <AnalysisBox analysis={review.analysis} resultPending={review.resultPending} />
+                  ) : (
+                    <div className="review-reanalyse">
+                      <span className="review-reanalyse__note">
+                        Análise sem 2ª linha (Grandes lances).
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--small"
+                        onClick={review.analysis.reanalyse}
+                      >
+                        Reanalisar
+                      </button>
+                    </div>
+                  ))}
+              </>
             ) : (
               <AnalysisBox analysis={review.analysis} resultPending={review.resultPending} />
             ))}

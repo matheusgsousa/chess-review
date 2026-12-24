@@ -14,7 +14,7 @@ interface MoveCardProps {
 export function MoveCard({ ply, value, accuracyWhite, accuracyBlack }: MoveCardProps) {
   const kind = ply?.review?.class;
   const style = kind && MOVE_CLASS[kind];
-  const betterMove = kind !== "Best" && kind !== "Book" ? ply?.best_san : null;
+  const betterMove = style?.showsBestMove ? ply?.best_san : null;
   const chip = !value ? "none" : evalLevel(value) >= 0 ? "white" : "black";
 
   return (

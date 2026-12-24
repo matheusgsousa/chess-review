@@ -100,6 +100,7 @@ struct Item {
     /// Conta no lote. Deixa de contar ao ser cancelada.
     in_batch: bool,
     urgent: bool,
+    force: bool,
 }
 
 struct Current {
@@ -287,6 +288,7 @@ impl AnalysisQueue {
                         game_id,
                         in_batch: false,
                         urgent: true,
+                        force: false,
                     });
                 }
             }
@@ -313,10 +315,53 @@ impl AnalysisQueue {
                         game_id,
                         in_batch: true,
                         urgent: false,
+                        force: false,
                     });
                 }
             }
         }
+        state.changed(None);
+        self.queue.wake.notify_all();
+        Ok(())
+    }
+
+    pub fn reanalyse(&self, game_id: i64) -> Result<(), AnalysisError> {
+        let mut state = self.queue.lock();
+        if state.paused {
+            return Err(AnalysisError::UpdateInProgress);
+        }
+        state.stopped = None;
+        if let Some(current) = &mut state.current {
+            if current.holds(game_id) {
+                if current.item.force {
+                    current.item.urgent = true;
+                    state.changed(None);
+                    self.queue.wake.notify_all();
+                    return Ok(());
+                }
+                current.cancelled = true;
+                current.stop_flag.store(true, Ordering::Relaxed);
+                let in_batch = std::mem::take(&mut current.item.in_batch);
+                if in_batch {
+                    state.leave_batch();
+                }
+            } else if !current.item.urgent && !current.cancelled {
+                current.stop_flag.store(true, Ordering::Relaxed);
+            }
+        }
+        if let Some(pos) = state.queued.iter().position(|i| i.game_id == game_id) {
+            if let Some(removed) = state.queued.remove(pos) {
+                if removed.in_batch {
+                    state.leave_batch();
+                }
+            }
+        }
+        state.queued.push_front(Item {
+            game_id,
+            in_batch: false,
+            urgent: true,
+            force: true,
+        });
         state.changed(None);
         self.queue.wake.notify_all();
         Ok(())
@@ -449,10 +494,10 @@ impl Drop for AnalysisQueue {
 
 impl Queue {
     fn work(&self, db_path: &Path, engine: &EngineFactory) {
-        while let Some((game_id, stop_flag)) = self.next() {
+        while let Some((game_id, force, stop_flag)) = self.next() {
             // O motor já fechou quando `analyse` volta: só então a vez passa.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.analyse(game_id, stop_flag, db_path, engine)
+                self.analyse(game_id, force, stop_flag, db_path, engine)
             }));
             let mut new_pace = None;
             let (outcome, stop_reason) = match result {
@@ -528,7 +573,7 @@ impl Queue {
     }
 
     /// Espera a próxima partida e a torna a atual; `None` ao encerrar.
-    fn next(&self) -> Option<(i64, Arc<AtomicBool>)> {
+    fn next(&self) -> Option<(i64, bool, Arc<AtomicBool>)> {
         let mut state = self
             .wake
             .wait_while(self.lock(), |s| {
@@ -538,8 +583,9 @@ impl Queue {
         if state.closed {
             return None;
         }
-        let item = state.queued.pop_front()?;
+        let mut item = state.queued.pop_front()?;
         let game_id = item.game_id;
+        let force = std::mem::take(&mut item.force);
         let stop_flag = Arc::new(AtomicBool::new(false));
         state.current = Some(Current {
             item,
@@ -549,17 +595,21 @@ impl Queue {
             cancelled: false,
         });
         state.changed(None);
-        Some((game_id, stop_flag))
+        Some((game_id, force, stop_flag))
     }
 
     fn analyse(
         &self,
         game_id: i64,
+        force: bool,
         cancel: Arc<AtomicBool>,
         db_path: &Path,
         engine: &EngineFactory,
     ) -> Result<Option<u32>, Stop> {
         let store = Store::open(db_path).map_err(ServiceError::from)?;
+        if force {
+            store.delete_analysis(game_id).map_err(ServiceError::from)?;
+        }
         let book = OpeningBook::empty();
         let service = AppService::new(&store, &book);
         let settings = service.get_settings()?;

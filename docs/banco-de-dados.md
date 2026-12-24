@@ -4,7 +4,7 @@ Conferido por [`crates/core/tests/banco_de_dados.rs`](../crates/core/tests/banco
 
 ## Convenções
 
-- Banco SQLite local (`chess-review.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `3`).
+- Banco SQLite local (`chess-review.db`), com `PRAGMA foreign_keys = ON` e versão de esquema controlada em `PRAGMA user_version` (atualmente `4`).
 - Datas de partidas (`games.date`) em texto `AAAA.MM.DD` (como no PGN); instantes de sincronização (`sync_months.synced_at`) em segundos Unix (UTC).
 - Avaliações e configurações não têm exclusão lógica; exclusão de uma partida remove em cascata sua linha em `analyses` e `game_summaries`.
 
@@ -51,9 +51,9 @@ Partidas importadas de PGN ou sincronizadas do chess.com.
 ### `analyses`
 Avaliações do Stockfish por posição de uma partida (em JSON).
 
-- **Quem grava:** `Store::save_analysis` (via `AppService::analyse_game`) e `Store::merge_from`.
+- **Quem grava:** `Store::save_analysis` (via `AppService::analyse_game`), `Store::delete_analysis` e `Store::merge_from`.
 - **Quem lê:** `Store::get_analysis`, `AppService::list_games` (para preencher `game_summaries`) e `AppService::get_review`.
-- **Regras:** chave estrangeira `game_id -> games(id)` com `ON DELETE CASCADE`. Gatilhos `analyses_inserted` e `analyses_updated` apagam a linha correspondente em `game_summaries` sempre que uma análise é inserida ou atualizada.
+- **Regras:** chave estrangeira `game_id -> games(id)` com `ON DELETE CASCADE`. Gatilhos `analyses_inserted`, `analyses_updated` e `analyses_deleted` apagam a linha correspondente em `game_summaries` sempre que uma análise é inserida, atualizada ou apagada.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
@@ -90,7 +90,15 @@ Cache derivado com resumo de lances, abertura e precisão de cada partida para l
 | `black_good` | `integer` | sim | Bons lances das pretas quando a análise está completa. |
 | `black_inaccuracy` | `integer` | sim | Imprecisões das pretas quando a análise está completa. |
 | `black_mistake` | `integer` | sim | Erros das pretas quando a análise está completa. |
-| `black_blunder` | `integer` | sim | Capivaras das pretas quando a análise está completa. |
+| `black_blunder` | `integer` | sim | Capivaradas das pretas quando a análise está completa. |
+| `white_brilliant` | `integer` | sim | Lances brilhantes das brancas quando a análise está completa. |
+| `white_great` | `integer` | sim | Grandes lances das brancas quando a análise está completa. |
+| `white_forced` | `integer` | sim | Lances forçados das brancas quando a análise está completa. |
+| `white_miss` | `integer` | sim | Chances perdidas das brancas quando a análise está completa. |
+| `black_brilliant` | `integer` | sim | Lances brilhantes das pretas quando a análise está completa. |
+| `black_great` | `integer` | sim | Grandes lances das pretas quando a análise está completa. |
+| `black_forced` | `integer` | sim | Lances forçados das pretas quando a análise está completa. |
+| `black_miss` | `integer` | sim | Chances perdidas das pretas quando a análise está completa. |
 
 ### `sync_months`
 Registro de meses fechados já sincronizados integralmente para cada usuário do chess.com.

@@ -251,6 +251,8 @@ impl Engine for FakeEngine {
             best_uci: "e2e4".to_string(),
             pv: vec!["e2e4".to_string()],
             depth,
+            second_score: None,
+            second_uci: None,
         })
     }
 }
@@ -376,6 +378,8 @@ impl Engine for ScriptedEngine {
             best_uci: best.to_string(),
             pv: Vec::new(),
             depth: 18,
+            second_score: None,
+            second_uci: None,
         })
     }
 }
@@ -955,18 +959,24 @@ fn get_dashboard_stats_aggregates_trend_move_distribution_and_top_openings() {
             best_uci: "e2e4".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
         Analysis {
             score: Score::Cp(0),
             best_uci: "e7e5".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
         Analysis {
             score: Score::Cp(0),
             best_uci: "g1f3".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
     ];
     let games = svc.list_games().unwrap();
@@ -990,4 +1000,136 @@ fn get_dashboard_stats_aggregates_trend_move_distribution_and_top_openings() {
     assert_eq!(stats.top_openings[0].games, 52);
     assert_eq!(stats.top_openings[0].winrate, Some(100.0));
     assert!(stats.top_openings[0].avg_accuracy.is_some());
+}
+
+#[test]
+fn review_payload_has_multipv_and_dashboard_counts_all_11_classes() {
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+
+    // Partida 1: análise antiga sem second_score (has_multipv = false).
+    svc.import_pgn(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n[Date \"2026.12.20\"]\n[Link \"https://chess.com/g/old\"]\n\n1. e4 e5 1-0\n",
+    )
+    .unwrap();
+    let g_old = svc.list_games().unwrap()[0].id;
+    let old_evals = vec![
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e2e4".into(),
+            pv: vec![],
+            depth: 10,
+            second_score: None,
+            second_uci: None,
+        },
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "e7e5".into(),
+            pv: vec![],
+            depth: 10,
+            second_score: None,
+            second_uci: None,
+        },
+        Analysis {
+            score: Score::Cp(0),
+            best_uci: "g1f3".into(),
+            pv: vec![],
+            depth: 10,
+            second_score: None,
+            second_uci: None,
+        },
+    ];
+    store.save_analysis(g_old, &old_evals).unwrap();
+    let rev_old = svc.get_review(g_old).unwrap();
+    assert!(!rev_old.has_multipv);
+
+    // Partida 2: análise com second_score gerando Great (has_multipv = true).
+    svc.import_pgn(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[WhiteElo \"1200\"]\n[Result \"1-0\"]\n[Date \"2026.12.21\"]\n[Link \"https://chess.com/g/new\"]\n\n1. e4 *\n",
+    )
+    .unwrap();
+    let g_new = svc
+        .list_games()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id != g_old)
+        .unwrap()
+        .id;
+    let new_evals = vec![
+        Analysis {
+            score: Score::Cp(70),
+            best_uci: "e2e4".into(),
+            pv: vec![],
+            depth: 18,
+            second_score: Some(Score::Cp(-70)),
+            second_uci: Some("d2d4".into()),
+        },
+        Analysis {
+            score: Score::Cp(-70),
+            best_uci: "e7e5".into(),
+            pv: vec![],
+            depth: 18,
+            second_score: None,
+            second_uci: None,
+        },
+    ];
+    store.save_analysis(g_new, &new_evals).unwrap();
+    let rev_new = svc.get_review(g_new).unwrap();
+    assert!(rev_new.has_multipv);
+
+    // Partida 3: posição com apenas 1 lance legal (sem second_score, mas has_multipv = true).
+    svc.import_pgn(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[FEN \"k7/8/8/8/8/8/7r/6RK w - - 0 1\"]\n[Result \"*\"]\n[Date \"2026.12.22\"]\n[Link \"https://chess.com/g/forced\"]\n\n1. Kxh2 *\n",
+    )
+    .unwrap();
+    let g_forced = svc
+        .list_games()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id != g_old && g.id != g_new)
+        .unwrap()
+        .id;
+    store
+        .save_analysis(
+            g_forced,
+            &[
+                Analysis {
+                    score: Score::Cp(0),
+                    best_uci: "h1h2".into(),
+                    pv: vec![],
+                    depth: 18,
+                    second_score: None,
+                    second_uci: None,
+                },
+                Analysis {
+                    score: Score::Cp(0),
+                    best_uci: "a8b8".into(),
+                    pv: vec![],
+                    depth: 18,
+                    second_score: None,
+                    second_uci: None,
+                },
+            ],
+        )
+        .unwrap();
+    let rev_forced = svc.get_review(g_forced).unwrap();
+    assert!(rev_forced.has_multipv);
+
+    svc.save_settings(&Settings {
+        chesscom_user: "JogadorA".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let stats = svc
+        .get_dashboard_stats(
+            chess_review_core::service::DashboardRange::All,
+            1_798_000_000,
+        )
+        .unwrap();
+    assert_eq!(stats.move_distribution.best, 1);
+    assert_eq!(stats.move_distribution.great, 1);
+    assert_eq!(stats.move_distribution.forced, 1);
+    assert_eq!(stats.move_distribution.brilliant, 0);
+    assert_eq!(stats.move_distribution.miss, 0);
 }

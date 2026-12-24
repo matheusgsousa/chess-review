@@ -20,12 +20,23 @@ const DARK = "var(--color-bg)";
 
 /** Tudo o que a interface mostra de cada classe. */
 export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
-  Book: {
-    label: "Livro",
-    sentence: "é teoria (livro)",
-    glyph: "≡",
-    color: "var(--move-book)",
-    onColor: DARK,
+  Brilliant: {
+    label: "Brilhante",
+    sentence: "é brilhante",
+    glyph: "!!",
+    color: "var(--move-brilliant)",
+    onColor: "#fff",
+    titleColor: "var(--move-brilliant)",
+    marked: true,
+  },
+  Great: {
+    label: "Grande lance",
+    sentence: "é um grande lance",
+    glyph: "!",
+    color: "var(--move-great)",
+    onColor: "#fff",
+    titleColor: "var(--move-great)",
+    marked: true,
   },
   Best: {
     label: "Melhor",
@@ -37,7 +48,7 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
   Excellent: {
     label: "Excelente",
     sentence: "é excelente",
-    glyph: "!",
+    glyph: "+",
     color: "var(--move-excellent)",
     onColor: DARK,
   },
@@ -46,6 +57,20 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
     sentence: "é bom",
     glyph: "✓",
     color: "var(--move-good)",
+    onColor: DARK,
+  },
+  Book: {
+    label: "Livro",
+    sentence: "é teoria (livro)",
+    glyph: "≡",
+    color: "var(--move-book)",
+    onColor: DARK,
+  },
+  Forced: {
+    label: "Forçado",
+    sentence: "é forçado",
+    glyph: "→",
+    color: "var(--move-forced)",
     onColor: DARK,
   },
   Inaccuracy: {
@@ -67,9 +92,19 @@ export const MOVE_CLASS: Record<MoveClass, MoveClassStyle> = {
     showsBestMove: true,
     marked: true,
   },
+  Miss: {
+    label: "Chance perdida",
+    sentence: "é uma chance perdida",
+    glyph: "×",
+    color: "var(--move-miss)",
+    onColor: "#fff",
+    titleColor: "var(--move-miss)",
+    showsBestMove: true,
+    marked: true,
+  },
   Blunder: {
-    label: "Capivara",
-    sentence: "é uma capivara",
+    label: "Capivarada",
+    sentence: "é uma capivarada",
     glyph: "??",
     color: "var(--move-blunder)",
     onColor: "#fff",

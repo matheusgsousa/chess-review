@@ -11,6 +11,8 @@ fn an(cp: i32) -> Analysis {
         best_uci: "e2e4".into(),
         pv: vec!["e2e4".into(), "e7e5".into()],
         depth: 18,
+        second_score: None,
+        second_uci: None,
     }
 }
 
@@ -396,9 +398,9 @@ fn list_game_summaries_orders_unknown_dates_after_known_dates() {
 fn migration_3_adds_move_counts_and_recalculates_from_v2() {
     use chess_review_core::service::SUMMARY_VERSION;
 
-    assert_eq!(SUMMARY_VERSION, 3);
+    assert_eq!(SUMMARY_VERSION, 4);
 
-    // Banco vazio abre em user_version == 3.
+    // Banco vazio abre em user_version == 4.
     let dir = tempfile::tempdir().unwrap();
     let empty_path = dir.path().join("empty.db");
     drop(Store::open(&empty_path).unwrap());
@@ -406,7 +408,7 @@ fn migration_3_adds_move_counts_and_recalculates_from_v2() {
     let v_empty: u32 = empty_conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(v_empty, 3);
+    assert_eq!(v_empty, 4);
 
     // Banco user_version == 2 com games, analyses e game_summaries (version = 2).
     let v2_path = dir.path().join("v2.db");
@@ -481,7 +483,7 @@ fn migration_3_adds_move_counts_and_recalculates_from_v2() {
     let v_migrated: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(v_migrated, 3);
+    assert_eq!(v_migrated, 4);
 
     let book = OpeningBook::empty();
     let svc = AppService::new(&store, &book);
@@ -525,4 +527,143 @@ fn migration_3_adds_move_counts_and_recalculates_from_v2() {
         )
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn migration_4_adds_special_counts_and_delete_analysis_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty_path = dir.path().join("empty_v4.db");
+    drop(Store::open(&empty_path).unwrap());
+    let empty_conn = rusqlite::Connection::open(&empty_path).unwrap();
+    let v_empty: u32 = empty_conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(v_empty, 4);
+
+    // Banco user_version == 3 (0.5.0) com games, analyses e game_summaries.
+    let v3_path = dir.path().join("v3.db");
+    {
+        let conn = rusqlite::Connection::open(&v3_path).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE games (
+                id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+                white TEXT NOT NULL, black TEXT NOT NULL,
+                white_elo INTEGER, black_elo INTEGER,
+                result TEXT NOT NULL, date TEXT, link TEXT, time_control TEXT,
+                pgn TEXT NOT NULL
+             );
+             CREATE TABLE analyses (
+                game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+                evals_json TEXT NOT NULL
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE game_summaries (
+                game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+                version INTEGER NOT NULL,
+                ply_count INTEGER,
+                eco TEXT,
+                opening TEXT,
+                analysed_positions INTEGER NOT NULL,
+                accuracy_white REAL,
+                accuracy_black REAL,
+                white_book INTEGER,
+                white_best INTEGER,
+                white_excellent INTEGER,
+                white_good INTEGER,
+                white_inaccuracy INTEGER,
+                white_mistake INTEGER,
+                white_blunder INTEGER,
+                black_book INTEGER,
+                black_best INTEGER,
+                black_excellent INTEGER,
+                black_good INTEGER,
+                black_inaccuracy INTEGER,
+                black_mistake INTEGER,
+                black_blunder INTEGER,
+                CHECK ((eco IS NULL) = (opening IS NULL)),
+                CHECK ((accuracy_white IS NULL) = (accuracy_black IS NULL))
+             );
+             CREATE TRIGGER analyses_inserted AFTER INSERT ON analyses BEGIN
+                DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+             END;
+             CREATE TRIGGER analyses_updated AFTER UPDATE ON analyses BEGIN
+                DELETE FROM game_summaries WHERE game_id = NEW.game_id;
+             END;
+             CREATE TABLE sync_months (
+                username TEXT NOT NULL,
+                month TEXT NOT NULL
+                    CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND substr(month, 6) BETWEEN '01' AND '12'),
+                synced_at INTEGER NOT NULL,
+                PRIMARY KEY (username, month)
+             );
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+
+        let pgn = "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n[Result \"1-0\"]\n[Date \"2026.12.10\"]\n\n1. e4 e5 *\n";
+        conn.execute(
+            "INSERT INTO games (id, key, white, black, result, date, pgn) VALUES (1, 'k1', 'JogadorA', 'JogadorB', '1-0', '2026.12.10', ?1)",
+            [pgn],
+        )
+        .unwrap();
+        let evals_json = serde_json::to_string(&vec![an(0), an(0), an(0)]).unwrap();
+        conn.execute(
+            "INSERT INTO analyses (game_id, evals_json) VALUES (1, ?1)",
+            [&evals_json],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO game_summaries (game_id, version, ply_count, analysed_positions, accuracy_white, accuracy_black, white_best, black_best)
+             VALUES (1, 3, 2, 3, 100.0, 100.0, 1, 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let store = Store::open(&v3_path).unwrap();
+    let conn = rusqlite::Connection::open(&v3_path).unwrap();
+    let v_migrated: u32 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(v_migrated, 4);
+
+    // Dados preservados e novas colunas NULL antes de recalcular.
+    let rows = store.list_game_summaries().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].white_best, Some(1));
+    assert_eq!(rows[0].white_brilliant, None);
+    assert_eq!(rows[0].black_miss, None);
+
+    // INSERT/SELECT nominais da 0.5.0 continuam compatíveis.
+    conn.execute(
+        "INSERT OR REPLACE INTO game_summaries
+            (game_id, version, ply_count, analysed_positions, accuracy_white, accuracy_black,
+             white_book, white_best, white_excellent, white_good, white_inaccuracy, white_mistake, white_blunder,
+             black_book, black_best, black_excellent, black_good, black_inaccuracy, black_mistake, black_blunder)
+         VALUES (1, 3, 2, 3, 95.0, 95.0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)",
+        [],
+    )
+    .unwrap();
+    let (ver, wb): (u32, Option<u32>) = conn
+        .query_row(
+            "SELECT version, white_best FROM game_summaries WHERE game_id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(ver, 3);
+    assert_eq!(wb, Some(1));
+
+    // delete_analysis remove de analyses e dispara analyses_deleted limpando game_summaries.
+    store.delete_analysis(1).unwrap();
+    assert!(store.get_analysis(1).unwrap().is_none());
+    let summary_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM game_summaries WHERE game_id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(summary_count, 0);
 }
