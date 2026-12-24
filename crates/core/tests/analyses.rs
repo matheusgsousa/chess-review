@@ -1105,3 +1105,81 @@ fn analise_que_termina_depois_da_mudanca_nao_traz_o_ritmo_antigo_de_volta() {
     let (snapshot, _) = rig.until(|_, ended| ended.is_some());
     assert_eq!(snapshot.ms_per_position, None);
 }
+
+#[test]
+#[ignore = "requer Stockfish instalado no ambiente (/usr/games/stockfish)"]
+fn reanalise_com_stockfish_real_so_troca_a_analise_ao_concluir() {
+    use chess_review_core::engine::{EngineOptions, UciEngine};
+    use chess_review_core::service::Settings;
+
+    const DEPTH: u32 = 12;
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("real.db");
+    let store = Store::open(&db_path).unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    let with_engine = |path: &str| {
+        svc.save_settings(&Settings {
+            stockfish_path: path.to_string(),
+            depth: DEPTH,
+            threads: 1,
+            hash_mb: 16,
+            chesscom_user: "JogadorA".to_string(),
+        })
+        .unwrap();
+    };
+    svc.import_pgn(
+        "[White \"JogadorA\"]\n[Black \"JogadorB\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 *\n",
+    )
+    .unwrap();
+    let old = Analysis {
+        score: Score::Cp(0),
+        best_uci: "e2e4".to_string(),
+        pv: vec![],
+        depth: 1,
+        second_score: None,
+        second_uci: None,
+    };
+    let old = vec![old; 9];
+    store.save_analysis(1, &old).unwrap();
+
+    let (events_tx, events) = channel();
+    let factory = Box::new(|settings: &Settings| {
+        let options = EngineOptions {
+            threads: settings.threads,
+            hash_mb: settings.hash_mb,
+            ..Default::default()
+        };
+        UciEngine::spawn(settings.stockfish_path.as_ref(), options)
+            .map(|engine| Box::new(engine) as Box<dyn Engine>)
+            .map_err(|e| e.to_string())
+    });
+    let queue = AnalysisQueue::start(db_path, factory, move |event| {
+        let _ = events_tx.send(event);
+    });
+    let outcome = |cancel: bool| loop {
+        match events.recv_timeout(LONG).expect("evento da fila real") {
+            QueueEvent::Progress { done, .. } if cancel && done >= 2 => queue.cancel(1),
+            QueueEvent::Changed { ended: Some(e), .. } => return e.outcome,
+            _ => {}
+        }
+    };
+
+    with_engine("/usr/games/stockfish");
+    queue.reanalyse(1).unwrap();
+    assert_eq!(outcome(true), Outcome::Cancelled);
+    assert_eq!(store.get_analysis(1).unwrap().unwrap(), old);
+
+    with_engine("/nao/existe/stockfish");
+    queue.reanalyse(1).unwrap();
+    assert!(matches!(outcome(false), Outcome::Failed { .. }));
+    assert_eq!(store.get_analysis(1).unwrap().unwrap(), old);
+
+    with_engine("/usr/games/stockfish");
+    queue.reanalyse(1).unwrap();
+    assert_eq!(outcome(false), Outcome::Finished);
+    let new = store.get_analysis(1).unwrap().unwrap();
+    assert!(new
+        .iter()
+        .all(|a| a.depth == DEPTH && a.second_score.is_some()));
+}
