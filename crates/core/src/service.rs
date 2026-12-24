@@ -991,6 +991,8 @@ fn analyse_position(
                 best_uci: String::new(),
                 pv: Vec::new(),
                 depth: 0,
+                second_score: None,
+                second_uci: None,
             })
         }
         Err(e) => Err(e),

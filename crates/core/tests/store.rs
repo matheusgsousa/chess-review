@@ -11,6 +11,8 @@ fn an(cp: i32) -> Analysis {
         best_uci: "e2e4".into(),
         pv: vec!["e2e4".into(), "e7e5".into()],
         depth: 18,
+        second_score: None,
+        second_uci: None,
     }
 }
 

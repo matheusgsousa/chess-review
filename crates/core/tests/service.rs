@@ -251,6 +251,8 @@ impl Engine for FakeEngine {
             best_uci: "e2e4".to_string(),
             pv: vec!["e2e4".to_string()],
             depth,
+            second_score: None,
+            second_uci: None,
         })
     }
 }
@@ -376,6 +378,8 @@ impl Engine for ScriptedEngine {
             best_uci: best.to_string(),
             pv: Vec::new(),
             depth: 18,
+            second_score: None,
+            second_uci: None,
         })
     }
 }
@@ -955,18 +959,24 @@ fn get_dashboard_stats_aggregates_trend_move_distribution_and_top_openings() {
             best_uci: "e2e4".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
         Analysis {
             score: Score::Cp(0),
             best_uci: "e7e5".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
         Analysis {
             score: Score::Cp(0),
             best_uci: "g1f3".into(),
             pv: vec![],
             depth: 10,
+            second_score: None,
+            second_uci: None,
         },
     ];
     let games = svc.list_games().unwrap();

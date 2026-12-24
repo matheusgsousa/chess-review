@@ -32,12 +32,17 @@ pub struct Analysis {
     pub best_uci: String,
     pub pv: Vec<String>,
     pub depth: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_score: Option<Score>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_uci: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
     pub threads: u32,
     pub hash_mb: u32,
+    pub multipv: u32,
     /// Tempo máximo sem resposta do motor (também vale para o `go`).
     pub response_timeout: Duration,
 }
@@ -47,6 +52,7 @@ impl Default for EngineOptions {
         Self {
             threads: 2,
             hash_mb: 128,
+            multipv: 2,
             response_timeout: Duration::from_secs(120),
         }
     }
@@ -120,6 +126,9 @@ impl UciEngine {
         engine.wait_for(|l| l.trim() == "uciok")?;
         engine.send(&format!("setoption name Threads value {}", options.threads))?;
         engine.send(&format!("setoption name Hash value {}", options.hash_mb))?;
+        if options.multipv > 1 {
+            engine.send(&format!("setoption name MultiPV value {}", options.multipv))?;
+        }
         engine.send("isready")?;
         engine.wait_for(|l| l.trim() == "readyok")?;
         Ok(engine)
@@ -181,7 +190,8 @@ impl Engine for UciEngine {
             Limit::MoveTimeMs(ms) => format!("go movetime {ms}"),
         })?;
         let deadline = Instant::now() + self.timeout;
-        let mut last: Option<Info> = None;
+        let mut line1: Option<Info> = None;
+        let mut line2: Option<Info> = None;
         loop {
             let line = match self.next_line(deadline) {
                 Ok(l) => l,
@@ -197,16 +207,26 @@ impl Engine for UciEngine {
                 if best == "(none)" || best == "0000" {
                     return Err(EngineError::NoLegalMove);
                 }
-                let info = last.ok_or(EngineError::Died)?;
+                let info = line1.ok_or(EngineError::Died)?;
+                let (second_score, second_uci) = match line2 {
+                    Some(l2) => (Some(l2.score), l2.pv.into_iter().next()),
+                    None => (None, None),
+                };
                 return Ok(Analysis {
                     score: info.score,
                     best_uci: best.to_string(),
                     pv: info.pv,
                     depth: info.depth,
+                    second_score,
+                    second_uci,
                 });
             }
             if let Some(info) = parse_info(&line) {
-                last = Some(info);
+                match info.multipv {
+                    1 => line1 = Some(info),
+                    2 => line2 = Some(info),
+                    _ => {}
+                }
             }
         }
     }
@@ -222,12 +242,13 @@ impl Drop for UciEngine {
 }
 
 struct Info {
+    multipv: u32,
     score: Score,
     pv: Vec<String>,
     depth: u32,
 }
 
-/// Interpreta uma linha `info`; ignora MultiPV > 1, limites (lower/upperbound) e linhas sem score/pv.
+/// Interpreta uma linha `info`; aceita MultiPV 1 e 2, ignora limites (lower/upperbound) e linhas sem score/pv.
 fn parse_info(line: &str) -> Option<Info> {
     let mut tokens = line.split_whitespace();
     if tokens.next()? != "info" {
@@ -255,10 +276,11 @@ fn parse_info(line: &str) -> Option<Info> {
             _ => {}
         }
     }
-    if multipv != 1 || bound || pv.is_empty() {
+    if !(1..=2).contains(&multipv) || bound || pv.is_empty() {
         return None;
     }
     Some(Info {
+        multipv,
         score: score?,
         pv,
         depth,

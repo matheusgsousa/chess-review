@@ -49,6 +49,8 @@ impl Engine for FakeEngine {
                 best_uci: "e2e4".to_string(),
                 pv: vec![],
                 depth: 1,
+                second_score: None,
+                second_uci: None,
             }),
             Step::Fail => Err(EngineError::Died),
         }

@@ -1,5 +1,6 @@
 use chess_review_core::engine::{
-    resolve_engine_path, Engine, EngineError, EngineInfo, EngineOptions, Limit, Score, UciEngine,
+    resolve_engine_path, Analysis, Engine, EngineError, EngineInfo, EngineOptions, Limit, Score,
+    UciEngine,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -35,6 +36,7 @@ fn opts() -> EngineOptions {
     EngineOptions {
         threads: 1,
         hash_mb: 16,
+        multipv: 2,
         response_timeout: Duration::from_secs(5),
     }
 }
@@ -219,4 +221,59 @@ fn resolve_engine_path_respects_configured_and_candidate_order() {
     // Quando vazio, retorna o primeiro candidato existente na ordem
     let resolved_cand = resolve_engine_path("   ", &[missing, first.clone(), second]);
     assert_eq!(resolved_cand, Some(first));
+}
+
+#[test]
+fn analyse_extracts_multipv_1_and_2_and_sends_setoption() {
+    let dir = tempfile::tempdir().unwrap();
+    let log_path = dir.path().join("uci.log");
+    let path = dir.path().join("fake-mpv.sh");
+    let script = format!(
+        "#!/bin/sh\nwhile read line; do\n echo \"$line\" >> \"{}\"\n case \"$line\" in\n  uci) echo 'id name Fake'; echo uciok;;\n  isready) echo readyok;;\n  go*)\n   echo 'info depth 10 multipv 1 score cp 40 pv e2e4 e7e5';\n   echo 'info depth 10 multipv 2 score cp 10 pv d2d4 d7d5';\n   echo 'info depth 18 multipv 1 score cp 55 lowerbound pv c2c4';\n   echo 'info depth 18 multipv 2 score cp -20 upperbound pv g1f3';\n   echo 'info depth 18 multipv 1 score cp 45 pv e2e4 e7e5';\n   echo 'info depth 18 multipv 2 score cp 12 pv';\n   echo 'info depth 18 multipv 2 score cp 15 pv d2d4 d7d5';\n   echo 'bestmove e2e4';;\n  quit) exit 0;;\n esac\ndone\n",
+        log_path.display()
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(EngineOptions::default().multipv, 2);
+
+    let mut engine = spawn(&path, opts());
+    let a = engine.analyse(START, Limit::Depth(18)).unwrap();
+    assert_eq!(a.score, Score::Cp(45));
+    assert_eq!(a.best_uci, "e2e4");
+    assert_eq!(a.pv, vec!["e2e4", "e7e5"]);
+    assert_eq!(a.depth, 18);
+    assert_eq!(a.second_score, Some(Score::Cp(15)));
+    assert_eq!(a.second_uci.as_deref(), Some("d2d4"));
+
+    let sent = std::fs::read_to_string(&log_path).unwrap();
+    assert!(sent.contains("setoption name MultiPV value 2"), "{sent}");
+}
+
+#[test]
+fn analyse_leaves_second_line_none_when_only_one_legal_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fake_engine(
+        &dir,
+        "echo 'info depth 14 multipv 1 score cp 120 pv a7a8q'; echo 'bestmove a7a8q'",
+    );
+    let mut engine = spawn(&path, opts());
+    let a = engine.analyse(START, Limit::Depth(14)).unwrap();
+    assert_eq!(a.score, Score::Cp(120));
+    assert_eq!(a.best_uci, "a7a8q");
+    assert_eq!(a.second_score, None);
+    assert_eq!(a.second_uci, None);
+}
+
+#[test]
+fn analysis_deserializes_legacy_json_without_multipv_fields() {
+    let legacy = r#"{"score":{"Cp":15},"best_uci":"e2e4","pv":["e2e4"],"depth":18}"#;
+    let a: Analysis = serde_json::from_str(legacy).unwrap();
+    assert_eq!(a.score, Score::Cp(15));
+    assert_eq!(a.best_uci, "e2e4");
+    assert_eq!(a.second_score, None);
+    assert_eq!(a.second_uci, None);
+    let serialized = serde_json::to_string(&a).unwrap();
+    assert!(!serialized.contains("second_score"), "{serialized}");
+    assert!(!serialized.contains("second_uci"), "{serialized}");
 }

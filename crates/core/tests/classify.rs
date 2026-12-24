@@ -9,6 +9,8 @@ fn an(cp: i32, best: &str) -> Analysis {
         best_uci: best.into(),
         pv: vec![best.into()],
         depth: 18,
+        second_score: None,
+        second_uci: None,
     }
 }
 fn game(movetext: &str) -> chess_review_core::pgn::Game {
@@ -50,6 +52,8 @@ fn throwing_away_a_mate_is_a_blunder() {
             best_uci: "d2d4".into(),
             pv: vec![],
             depth: 18,
+            second_score: None,
+            second_uci: None,
         },
         an(500, "e7e5"),
     ];
