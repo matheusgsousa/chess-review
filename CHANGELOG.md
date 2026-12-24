@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.1
+
+Correções da 0.6.0: **Reanalisar** não perde mais a análise salva, a análise em lote recomeça limpa e as regras de **Brilhante** e **Grande lance** ficam mais próximas das descritas pelo Chess.com.
+
+- fix(core): a reanálise só troca a análise salva quando termina. Cancelar, falha do motor, outra partida na frente, pausa para atualização e fechar o app mantêm a antiga, e pedir de novo durante a reanálise não a recomeça. A Revisão mostra a falha e o cancelamento.
+- fix(core): regras de `Brilhante`: o teto por Elo vale para a alternativa ao lance (o sacrifício que força o mate conta), o material recuperado na resposta desconta do sacrifício, a peça já perdida não conta e, no final, o lance precisa ser o único bom.
+- fix(core): regras de `Grande lance`: o lance precisa mudar o resultado (de perdida para igual, ou de igual para ganha), com faixas por Elo. Recaptura simples e mate em 1 não contam.
+- fix(core): `SUMMARY_VERSION = 5`: os números das partidas já analisadas são recalculados ao abrir o app, sem o Stockfish.
+- fix(core): um lote depois de outro interrompido começa do zero, e uma análise individual não prende mais a barra do lote.
+- fix(core): o ritmo que estima o tempo do lote considera o `MultiPV 2` e é recalculado ao salvar as configurações.
+- fix(core): **Reanalisar** aparece também nas análises que só têm a 2ª linha em parte das posições.
+- fix(core): um comentário sem fecho no PGN não engole mais as partidas seguintes.
+- fix(ui): a barra do lote mostra as posições da partida atual, e o tempo restante conta essa partida.
+- fix(ui): contraste dos símbolos de `Brilhante`, `Grande lance` e `Chance perdida`, rótulo **Dashboard** dentro da barra lateral, botões de Partidas visíveis em janela estreita com nomes longos, gráfico de precisão do tamanho do cartão e com pontos acessíveis ao leitor de tela, e carregamento visível ao trocar o período do Dashboard.
+
 ## 0.6.0
 
 Pacote completo com 11 classes de lance, análise com 2ª linha (`MultiPV 2`), botão **Reanalisar** e renomeação para **Capivarada**.
