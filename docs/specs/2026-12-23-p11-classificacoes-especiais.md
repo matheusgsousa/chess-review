@@ -36,7 +36,7 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
        - Sem Elo no PGN (fallback): `0.90`
      - Sem vantagem material prévia `>= +6` pontos na posição antes do lance (`Q=9, R=5, B=3, N=3, P=1`).
    - **Bom sacrifício de peça** (*good piece sacrifice*): cavalo (`N`), bispo (`B`), torre (`R`) ou dama (`Q`) — **nunca apenas peão**. Detectado via `shakmaty` por SEE (*Static Exchange Evaluation*) / captura legal do oponente em `pos_after` sobre peça `N/B/R/Q` do jogador com ganho líquido para o oponente `see_gain >= 2` pontos, cobrindo tanto mover uma peça para casa atacada quanto deixar peça própria pendurada para contra-ataque.
-4. **`Great`** (`!`, azul `#5c8bb0` / `--move-great`, label `"Grande lance"`, plural `"Grandes lances"`, frase `"é um grande lance"`):
+4. **`Great`** (`!`, azul `#6493b9` / `--move-great`, label `"Grande lance"`, plural `"Grandes lances"`, frase `"é um grande lance"`):
    - Fora do livro, não forçado e não `Brilliant`;
    - Aprovado pelo motor: `ply.uci == best_uci || loss <= 0.02`;
    - Há 2ª linha disponível (`second_score` presente via `MultiPV 2`) e o lance é o **único lance bom em posição crítica**:
@@ -87,7 +87,7 @@ As 11 classes, seus glifos, cores, textos na UI (português BR) e regras de clas
   - O cartão `MoveDistribution` exibe **todas as 11 classes** (incluindo `Brilhante`, `Grandes lances`, `Forçados` e `Chances perdidas`, além de `Capivaradas`), em **grade de 2 colunas em telas largas** e **1 coluna em telas estreitas**.
   - A tabela de Partidas não muda.
 - **Tokens CSS (`ui/src/styles/tokens.css`):**
-  - Adicionar `--move-brilliant: #1bada6;`, `--move-great: #5c8bb0;`, `--move-forced: #8b8984;`, `--move-miss: #e06c55;`.
+  - Adicionar `--move-brilliant: #1bada6;`, `--move-great: #6493b9;`, `--move-forced: #8b8984;`, `--move-miss: #e06c55;`.
   - Sem hex solto em `ui/src/styles/app.css`.
 
 ## 3. Não-requisitos

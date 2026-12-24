@@ -14,7 +14,8 @@ export function ReanalyseBox({ analysis }: { analysis: ReturnType<typeof useAnal
         )}
         {run?.status === "failed" && (
           <p role="alert" className="review-panel__error">
-            {run.message} A análise anterior continua salva.
+            {run.message}
+            <span className="review-reanalyse__kept"> A análise anterior continua salva.</span>
           </p>
         )}
       </div>

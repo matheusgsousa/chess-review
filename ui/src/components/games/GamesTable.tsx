@@ -105,7 +105,9 @@ function GameTableRow({ game: g, onReview }: RowProps) {
             onClick={() => onReview(g.id)}
           >
             <span className="swatch swatch--white" aria-hidden="true" />
-            <span>{g.white}</span>
+            <span className="players__name" title={g.white}>
+              {g.white}
+            </span>
             <span className="rating num">{g.white_elo ?? "—"}</span>
           </button>
           <button
@@ -114,7 +116,9 @@ function GameTableRow({ game: g, onReview }: RowProps) {
             onClick={() => onReview(g.id)}
           >
             <span className="swatch swatch--black" aria-hidden="true" />
-            <span>{g.black}</span>
+            <span className="players__name" title={g.black}>
+              {g.black}
+            </span>
             <span className="rating num">{g.black_elo ?? "—"}</span>
           </button>
         </div>
