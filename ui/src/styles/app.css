@@ -1197,6 +1197,18 @@ input[type="file"]::file-selector-button {
   font-size: var(--text-md);
 }
 
+.review-reanalyse {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.review-reanalyse__note {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .move-card {
   margin: var(--space-3);
   padding: 14px;
@@ -1581,7 +1593,7 @@ input[type="file"]::file-selector-button {
 }
 
 .chart--narrow {
-  flex: 0.9 1 0;
+  flex: 1.05 1 0;
 }
 
 .chart__head {
@@ -1644,37 +1656,49 @@ input[type="file"]::file-selector-button {
 }
 
 .dist {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
 }
 
 .dist__row {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .dist__label {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   font-size: var(--text-md);
+  min-width: 0;
 }
 
 .dist__badge {
   width: 20px;
   height: 20px;
   font-size: var(--text-xs);
+  flex-shrink: 0;
 }
 
 .dist__count {
   margin-left: auto;
   font-weight: var(--weight-semibold);
+  flex-shrink: 0;
 }
 
 .dist__per {
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1180px) {
+  .dist {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .dist__track {

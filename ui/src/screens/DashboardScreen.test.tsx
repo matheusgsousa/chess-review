@@ -36,12 +36,16 @@ function statsFixture(overrides: Partial<tauriApi.DashboardStats> = {}): tauriAp
       { game_id: 102, date: "2026.12.12", accuracy: 87.8 },
     ],
     move_distribution: {
+      forced: 2,
       book: 12,
+      brilliant: 1,
+      great: 3,
       best: 40,
       excellent: 20,
       good: 15,
       inaccuracy: 5,
       mistake: 2,
+      miss: 1,
       blunder: 1,
     },
     top_openings: [
@@ -206,23 +210,26 @@ describe("DashboardScreen", () => {
     expect(onOpenGame).toHaveBeenCalledTimes(3);
   });
 
-  it("MoveDistribution exibe todas as 7 classes atuais e nunca Brilhante", async () => {
+  it("MoveDistribution exibe todas as 11 classes", async () => {
     vi.mocked(tauriApi.getDashboardStats).mockResolvedValue(statsFixture());
     renderDashboard();
 
     await screen.findByText("Distribuição de lances");
     for (const label of [
+      "Brilhantes",
+      "Grandes lances",
       "Melhor",
       "Excelente",
       "Bom",
       "Livro",
+      "Forçados",
       "Imprecisões",
       "Erros",
-      "Capivaras",
+      "Chances perdidas",
+      "Capivaradas",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
-    expect(screen.queryByText(/Brilhante/i)).not.toBeInTheDocument();
   });
 
   it("OpeningsTable exibe aberturas e atalho Ver partidas", async () => {

@@ -35,12 +35,16 @@
   --eval-chart-below: #4a4843;
 
   /* Classificação de lances */
+  --move-brilliant: #1bada6;
+  --move-great: #5c8bb0;
   --move-best: #81b64c;
   --move-excellent: #81b64c;
   --move-good: #95b776;
   --move-book: #a88865;
+  --move-forced: #8b8984;
   --move-inaccuracy: #f7c631;
   --move-mistake: #e58f2a;
+  --move-miss: #e06c55;
   --move-blunder: #ca3431;
 
   /* Resultado */

@@ -15,6 +15,7 @@ import {
   getAnalysisQueue,
   onAnalysisProgress,
   onAnalysisQueue,
+  reanalyseGame,
   type Ended,
   type QueueSnapshot,
 } from "../api/tauri";
@@ -34,6 +35,7 @@ interface Analyses {
   lastError: string | null;
   clearError: () => void;
   start: (gameId: number) => void;
+  reanalyse: (gameId: number) => void;
   startBatch: (gameIds: number[]) => void;
   cancelAll: () => Promise<void>;
 }
@@ -178,6 +180,27 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const reanalyse = useCallback((gameId: number) => {
+    setLastError(null);
+    if (eventsFailed.current) {
+      setLastError(EVENTS_ERROR);
+      setRuns((current) =>
+        new Map(current).set(gameId, { status: "failed", message: EVENTS_ERROR }),
+      );
+      return;
+    }
+    setRuns((current) => {
+      const existing = current.get(gameId);
+      if (existing?.status === "running" || existing?.status === "queued") return current;
+      return new Map(current).set(gameId, { status: "queued" });
+    });
+    reanalyseGame(gameId).catch((err) => {
+      const message = `Não foi possível concluir a análise: ${errorMessage(err)}`;
+      setLastError(message);
+      setRuns((current) => new Map(current).set(gameId, { status: "failed", message }));
+    });
+  }, []);
+
   const startBatch = useCallback((gameIds: number[]) => {
     setLastError(null);
     if (eventsFailed.current) {
@@ -199,10 +222,11 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       lastError,
       clearError,
       start,
+      reanalyse,
       startBatch,
       cancelAll,
     }),
-    [runs, queue, analysesRevision, lastError, clearError, start, startBatch, cancelAll],
+    [runs, queue, analysesRevision, lastError, clearError, start, reanalyse, startBatch, cancelAll],
   );
   return <AnalysesContext.Provider value={value}>{children}</AnalysesContext.Provider>;
 }
@@ -221,12 +245,14 @@ export function useAnalysis(gameId: number): {
   run: AnalysisRun | undefined;
   /** Sem efeito se já estiver em andamento. */
   start: () => void;
+  reanalyse: () => void;
   cancel: () => Promise<void>;
 } {
-  const { runs, start } = useAnalysisContext();
+  const { runs, start, reanalyse } = useAnalysisContext();
   return {
     run: runs.get(gameId),
     start: useCallback(() => start(gameId), [start, gameId]),
+    reanalyse: useCallback(() => reanalyse(gameId), [reanalyse, gameId]),
     cancel: useCallback(() => cancelAnalysis(gameId), [gameId]),
   };
 }

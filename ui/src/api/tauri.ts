@@ -9,12 +9,16 @@ const UPDATE_CHECK_TIMEOUT_MS = 10_000;
 export type Color = "White" | "Black";
 
 export type MoveClass =
+  | "Forced"
   | "Book"
+  | "Brilliant"
+  | "Great"
   | "Best"
   | "Excellent"
   | "Good"
   | "Inaccuracy"
   | "Mistake"
+  | "Miss"
   | "Blunder";
 
 export interface PlyReview {
@@ -94,12 +98,16 @@ export interface AccuracyPoint {
 }
 
 export interface MoveCounts {
+  forced: number;
   book: number;
+  brilliant: number;
+  great: number;
   best: number;
   excellent: number;
   good: number;
   inaccuracy: number;
   mistake: number;
+  miss: number;
   blunder: number;
 }
 
@@ -164,6 +172,7 @@ export interface ReviewPayload {
   time_control: string | null;
   opening: Opening | null;
   analysed: boolean;
+  has_multipv: boolean;
   accuracy_white: number | null;
   accuracy_black: number | null;
   /** null se a partida não foi analisada. */
@@ -276,6 +285,10 @@ export function getReview(gameId: number): Promise<ReviewPayload> {
 
 export function enqueueAnalyses(gameIds: number[], urgent: boolean): Promise<void> {
   return invoke<void>("enqueue_analyses", { game_ids: gameIds, urgent });
+}
+
+export function reanalyseGame(gameId: number): Promise<void> {
+  return invoke<void>("reanalyse_game", { game_id: gameId });
 }
 
 export function cancelAnalysis(gameId: number): Promise<void> {

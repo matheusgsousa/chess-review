@@ -21,6 +21,7 @@ const analysedPayload: tauriApi.ReviewPayload = {
   time_control: "600",
   opening: { eco: "C20", name: "King's Pawn Game" },
   analysed: true,
+  has_multipv: true,
   accuracy_white: 88.4,
   accuracy_black: 74.2,
   initial_eval: { kind: "cp", cp: 30 },
@@ -149,7 +150,7 @@ describe("Revisão: tabuleiro e jogadores", () => {
 
     await userEvent.keyboard("{End}");
     expect(board()).toHaveAccessibleName(
-      "Tabuleiro: 2. Qh5 das brancas, Capivara. Fim da partida, 1-0.",
+      "Tabuleiro: 2. Qh5 das brancas, Capivarada. Fim da partida, 1-0.",
     );
     expect(board().querySelector('[data-square="h5"]')).toHaveTextContent("??");
     expect(evalBar()).toHaveAccessibleName("Avaliação −2.40");
@@ -240,7 +241,7 @@ describe("Revisão: tabuleiro e jogadores", () => {
     await openReview(analysedPayload);
     await userEvent.keyboard("{End}");
 
-    expect(board()).toHaveAccessibleName("Tabuleiro: 2. Qh5 das brancas, Capivara. Fim da partida, 1-0.");
+    expect(board()).toHaveAccessibleName("Tabuleiro: 2. Qh5 das brancas, Capivarada. Fim da partida, 1-0.");
   });
 });
 
@@ -277,7 +278,7 @@ describe("Revisão: painel", () => {
     expect(card()).toHaveTextContent("Pretas74,2%");
 
     await userEvent.keyboard("{End}");
-    expect(card()).toHaveTextContent("Qh5 é uma capivara");
+    expect(card()).toHaveTextContent("Qh5 é uma capivarada");
     expect(card()).toHaveTextContent("−2.40");
     expect(card()).toHaveTextContent("Melhor era Nf3");
     expect(screen.queryByText(/Erro grave/)).not.toBeInTheDocument();
@@ -314,8 +315,8 @@ describe("Revisão: painel", () => {
     ]);
     expect(screen.getByRole("row", { name: /^1\./ })).toContainElement(move("e5, Melhor"));
 
-    await userEvent.click(move("Qh5, Capivara"));
-    expect(move("Qh5, Capivara")).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(move("Qh5, Capivarada"));
+    expect(move("Qh5, Capivarada")).toHaveAttribute("aria-pressed", "true");
     expect(card()).toHaveTextContent("Qh5");
     expect(move("e4, Livro")).toHaveAttribute("aria-pressed", "false");
   });
@@ -344,7 +345,7 @@ describe("Revisão: painel", () => {
 
       act(() => resize(170));
       expect(reveal).toHaveBeenCalledOnce();
-      expect(reveal.mock.contexts[0]).toBe(move("Qh5, Capivara"));
+      expect(reveal.mock.contexts[0]).toBe(move("Qh5, Capivarada"));
 
       // Só a largura mudou: a rolagem feita pelo usuário fica como está.
       act(() => resize(170));
@@ -538,5 +539,22 @@ describe("Revisão: análise", () => {
     expect(await screen.findByTestId("eval-point-0")).toBeInTheDocument();
     expect(card()).toHaveTextContent("e5 é o melhor");
     expect(squares()[0]).toBe("h1");
+  });
+
+  it("exibe nota e botão Reanalisar quando analysed && !has_multipv e chama reanalyseGame", async () => {
+    vi.mocked(tauriApi.reanalyseGame).mockResolvedValue();
+    await openReview({ ...analysedPayload, has_multipv: false });
+
+    expect(screen.getByText(/Análise sem 2ª linha/i)).toBeInTheDocument();
+    const reanalyseBtn = move("Reanalisar");
+    await userEvent.click(reanalyseBtn);
+
+    expect(tauriApi.reanalyseGame).toHaveBeenCalledWith(1);
+  });
+
+  it("não exibe botão Reanalisar quando has_multipv é verdadeiro", async () => {
+    await openReview({ ...analysedPayload, has_multipv: true });
+
+    expect(screen.queryByRole("button", { name: "Reanalisar" })).not.toBeInTheDocument();
   });
 });

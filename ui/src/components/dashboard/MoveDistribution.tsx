@@ -8,13 +8,17 @@ interface Props {
 }
 
 const ROWS: { key: keyof MoveCounts; kind: MoveClass; label: string }[] = [
+  { key: "brilliant", kind: "Brilliant", label: "Brilhantes" },
+  { key: "great", kind: "Great", label: "Grandes lances" },
   { key: "best", kind: "Best", label: "Melhor" },
   { key: "excellent", kind: "Excellent", label: "Excelente" },
   { key: "good", kind: "Good", label: "Bom" },
   { key: "book", kind: "Book", label: "Livro" },
+  { key: "forced", kind: "Forced", label: "Forçados" },
   { key: "inaccuracy", kind: "Inaccuracy", label: "Imprecisões" },
   { key: "mistake", kind: "Mistake", label: "Erros" },
-  { key: "blunder", kind: "Blunder", label: "Capivaras" },
+  { key: "miss", kind: "Miss", label: "Chances perdidas" },
+  { key: "blunder", kind: "Blunder", label: "Capivaradas" },
 ];
 
 export function MoveDistribution({ counts, analyzedGames }: Props) {
