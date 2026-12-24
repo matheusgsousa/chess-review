@@ -755,6 +755,10 @@ fn empty_summary(analysed_positions: u32) -> SummaryOutput {
         white_inaccuracy: None,
         white_mistake: None,
         white_blunder: None,
+        white_brilliant: None,
+        white_great: None,
+        white_forced: None,
+        white_miss: None,
         black_book: None,
         black_best: None,
         black_excellent: None,
@@ -762,6 +766,10 @@ fn empty_summary(analysed_positions: u32) -> SummaryOutput {
         black_inaccuracy: None,
         black_mistake: None,
         black_blunder: None,
+        black_brilliant: None,
+        black_great: None,
+        black_forced: None,
+        black_miss: None,
     }
 }
 

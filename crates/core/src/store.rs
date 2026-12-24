@@ -31,6 +31,10 @@ pub struct SummaryOutput {
     pub white_inaccuracy: Option<u32>,
     pub white_mistake: Option<u32>,
     pub white_blunder: Option<u32>,
+    pub white_brilliant: Option<u32>,
+    pub white_great: Option<u32>,
+    pub white_forced: Option<u32>,
+    pub white_miss: Option<u32>,
     pub black_book: Option<u32>,
     pub black_best: Option<u32>,
     pub black_excellent: Option<u32>,
@@ -38,6 +42,10 @@ pub struct SummaryOutput {
     pub black_inaccuracy: Option<u32>,
     pub black_mistake: Option<u32>,
     pub black_blunder: Option<u32>,
+    pub black_brilliant: Option<u32>,
+    pub black_great: Option<u32>,
+    pub black_forced: Option<u32>,
+    pub black_miss: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +71,10 @@ pub struct GameSummaryRow {
     pub white_inaccuracy: Option<u32>,
     pub white_mistake: Option<u32>,
     pub white_blunder: Option<u32>,
+    pub white_brilliant: Option<u32>,
+    pub white_great: Option<u32>,
+    pub white_forced: Option<u32>,
+    pub white_miss: Option<u32>,
     pub black_book: Option<u32>,
     pub black_best: Option<u32>,
     pub black_excellent: Option<u32>,
@@ -70,6 +82,10 @@ pub struct GameSummaryRow {
     pub black_inaccuracy: Option<u32>,
     pub black_mistake: Option<u32>,
     pub black_blunder: Option<u32>,
+    pub black_brilliant: Option<u32>,
+    pub black_great: Option<u32>,
+    pub black_forced: Option<u32>,
+    pub black_miss: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -142,6 +158,17 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE game_summaries ADD COLUMN black_inaccuracy INTEGER;
      ALTER TABLE game_summaries ADD COLUMN black_mistake INTEGER;
      ALTER TABLE game_summaries ADD COLUMN black_blunder INTEGER;",
+    "ALTER TABLE game_summaries ADD COLUMN white_brilliant INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_great INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_forced INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN white_miss INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_brilliant INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_great INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_forced INTEGER;
+     ALTER TABLE game_summaries ADD COLUMN black_miss INTEGER;
+     CREATE TRIGGER analyses_deleted AFTER DELETE ON analyses BEGIN
+         DELETE FROM game_summaries WHERE game_id = OLD.game_id;
+     END;",
 ];
 
 impl Store {
@@ -223,8 +250,10 @@ impl Store {
             "INSERT OR REPLACE INTO game_summaries
                 (game_id, version, ply_count, eco, opening, analysed_positions, accuracy_white, accuracy_black,
                  white_book, white_best, white_excellent, white_good, white_inaccuracy, white_mistake, white_blunder,
-                 black_book, black_best, black_excellent, black_good, black_inaccuracy, black_mistake, black_blunder)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                 white_brilliant, white_great, white_forced, white_miss,
+                 black_book, black_best, black_excellent, black_good, black_inaccuracy, black_mistake, black_blunder,
+                 black_brilliant, black_great, black_forced, black_miss)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
         )?;
         for (game_id, pgn, evals_json) in &pending {
             let s = compute(pgn, evals_json.as_deref());
@@ -244,6 +273,10 @@ impl Store {
                 s.white_inaccuracy,
                 s.white_mistake,
                 s.white_blunder,
+                s.white_brilliant,
+                s.white_great,
+                s.white_forced,
+                s.white_miss,
                 s.black_book,
                 s.black_best,
                 s.black_excellent,
@@ -251,6 +284,10 @@ impl Store {
                 s.black_inaccuracy,
                 s.black_mistake,
                 s.black_blunder,
+                s.black_brilliant,
+                s.black_great,
+                s.black_forced,
+                s.black_miss,
             ])?;
         }
         Ok(pending.len())
@@ -312,7 +349,9 @@ impl Store {
             "SELECT g.id, g.white, g.black, g.white_elo, g.black_elo, g.result, g.date, g.time_control,
                     s.ply_count, s.eco, s.opening, COALESCE(s.analysed_positions, 0), s.accuracy_white, s.accuracy_black,
                     s.white_book, s.white_best, s.white_excellent, s.white_good, s.white_inaccuracy, s.white_mistake, s.white_blunder,
-                    s.black_book, s.black_best, s.black_excellent, s.black_good, s.black_inaccuracy, s.black_mistake, s.black_blunder
+                    s.white_brilliant, s.white_great, s.white_forced, s.white_miss,
+                    s.black_book, s.black_best, s.black_excellent, s.black_good, s.black_inaccuracy, s.black_mistake, s.black_blunder,
+                    s.black_brilliant, s.black_great, s.black_forced, s.black_miss
                FROM games g
                LEFT JOIN game_summaries s ON s.game_id = g.id
               ORDER BY CASE WHEN g.date GLOB '[0-9][0-9][0-9][0-9]*' THEN 0 ELSE 1 END, g.date DESC, g.id DESC",
@@ -340,13 +379,21 @@ impl Store {
                 white_inaccuracy: r.get(18)?,
                 white_mistake: r.get(19)?,
                 white_blunder: r.get(20)?,
-                black_book: r.get(21)?,
-                black_best: r.get(22)?,
-                black_excellent: r.get(23)?,
-                black_good: r.get(24)?,
-                black_inaccuracy: r.get(25)?,
-                black_mistake: r.get(26)?,
-                black_blunder: r.get(27)?,
+                white_brilliant: r.get(21)?,
+                white_great: r.get(22)?,
+                white_forced: r.get(23)?,
+                white_miss: r.get(24)?,
+                black_book: r.get(25)?,
+                black_best: r.get(26)?,
+                black_excellent: r.get(27)?,
+                black_good: r.get(28)?,
+                black_inaccuracy: r.get(29)?,
+                black_mistake: r.get(30)?,
+                black_blunder: r.get(31)?,
+                black_brilliant: r.get(32)?,
+                black_great: r.get(33)?,
+                black_forced: r.get(34)?,
+                black_miss: r.get(35)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -365,6 +412,12 @@ impl Store {
              ON CONFLICT(game_id) DO UPDATE SET evals_json = excluded.evals_json",
             params![game_id, serde_json::to_string(evals)?],
         )?;
+        Ok(())
+    }
+
+    pub fn delete_analysis(&self, game_id: i64) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM analyses WHERE game_id = ?1", [game_id])?;
         Ok(())
     }
 
