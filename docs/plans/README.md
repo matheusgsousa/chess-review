@@ -15,6 +15,7 @@ Rascunhos, scripts de investigação e o `handoff.md` não entram aqui. Eles fic
 | [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Concluído |
 | [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Concluído |
 | [P11: Classificações especiais e Capivarada](2026-12-23-p11-classificacoes-especiais.md) | Concluído |
+| [P12: Período em Partidas, 7 dias no Dashboard e sincronização atual](2026-12-25-p12-periodo-e-sincronizacao.md) | Não iniciado |
 
 ## Template de plano
 
