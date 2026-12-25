@@ -15,6 +15,7 @@ Toda feature — ou porção/fatia de uma feature maior, quando houver múltiplo
 | [P9: Partidas, sincronização por período e análise em lote](2026-12-23-p9-redesign-partidas.md) | Implementada |
 | [P10: Dashboard](2026-12-23-p10-redesign-dashboard.md) | Implementada |
 | [P11: Classificações especiais e Capivarada](2026-12-23-p11-classificacoes-especiais.md) | Implementada |
+| [P12: Período em Partidas, 7 dias no Dashboard e sincronização atual](2026-12-25-p12-periodo-e-sincronizacao.md) | Draft |
 
 ## Template obrigatório de Spec
 
