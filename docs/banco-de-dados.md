@@ -105,7 +105,7 @@ Registro de meses fechados já sincronizados integralmente para cada usuário do
 
 - **Quem grava:** `AppService::sync_games` (na mesma transação que grava as partidas do mês).
 - **Quem lê:** `AppService::sync_games` (para pular meses fechados já buscados).
-- **Regras:** chave primária composta `(username, month)`; `month` validado como `AAAA-MM` com mês entre `01` e `12`.
+- **Regras:** chave primária composta `(username, month)`; `month` validado como `AAAA-MM` com mês entre `01` e `12`. Um mês só é gravado como fechado quando já havia passado das 48 h de carência no instante da cópia recebida (`now - idade da cópia`), evitando fechar um mês com dados ainda sujeitos a atualização.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|

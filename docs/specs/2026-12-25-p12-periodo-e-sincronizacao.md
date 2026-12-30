@@ -1,7 +1,7 @@
 # Spec: P12 — Período em Partidas, 7 dias no Dashboard e sincronização atual
 
 - **Data:** 2026-12-25
-- **Status:** Draft
+- **Status:** Implementada
 - **Plano:** [../plans/2026-12-25-p12-periodo-e-sincronizacao.md](../plans/2026-12-25-p12-periodo-e-sincronizacao.md)
 
 ## 1. Contexto
