@@ -7,6 +7,9 @@ interface Props {
   games: GameRow[];
   onReview: (id: number) => void;
   onClearFilters: () => void;
+  emptyMessage?: string;
+  onShowAllDates?: () => void;
+  showClearFilters?: boolean;
 }
 
 const RESULT_BADGE: Record<UserResult, { short: string; label: string; cls: string }> = {
@@ -23,14 +26,24 @@ export function GamesTable({
   games,
   onReview,
   onClearFilters,
+  emptyMessage = "Nenhuma partida com esses filtros.",
+  onShowAllDates,
+  showClearFilters = true,
 }: Props) {
   if (!games.length) {
     return (
       <div className="empty-inline empty-inline--actions">
-        <span>Nenhuma partida com esses filtros.</span>
-        <button type="button" className="btn" onClick={onClearFilters}>
-          Limpar filtros
-        </button>
+        <span>{emptyMessage}</span>
+        {onShowAllDates && (
+          <button type="button" className="btn" onClick={onShowAllDates}>
+            Ver todas as datas
+          </button>
+        )}
+        {showClearFilters && (
+          <button type="button" className="btn" onClick={onClearFilters}>
+            Limpar filtros
+          </button>
+        )}
       </div>
     );
   }

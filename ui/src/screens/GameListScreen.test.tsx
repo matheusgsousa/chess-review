@@ -437,7 +437,7 @@ describe("GameListScreen", () => {
 
     await user.click(batchBtn);
     expect(
-      screen.getByText(/Analisar 2 partidas\? O tempo depende do computador\./),
+      screen.getByText(/Analisar 2 partidas dos últimos 7 dias\? O tempo depende do computador\./),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Confirmar análise em lote" }));
@@ -569,5 +569,55 @@ describe("GameListScreen", () => {
 
     await user.click(screen.getByRole("button", { name: "Tudo" }));
     expect(screen.getByText("SemData")).toBeInTheDocument();
+  });
+
+  it("informa o período na confirmação do lote", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 1));
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      { ...sampleGames[0], id: 20, black: "Pendente7d", date: "2026.12.20", analysis: { status: "none" } },
+    ]);
+
+    renderScreen();
+    await screen.findByText("Pendente7d");
+
+    await user.click(screen.getByRole("button", { name: /Analisar pendentes em lote/i }));
+    expect(screen.getByRole("region", { name: "Confirmar análise em lote" })).toHaveTextContent(
+      /Analisar 1 partida dos últimos 7 dias\?/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    await user.click(screen.getByRole("button", { name: "Tudo" }));
+    await user.click(screen.getByRole("button", { name: /Analisar pendentes em lote/i }));
+    expect(screen.getByRole("region", { name: "Confirmar análise em lote" })).toHaveTextContent(
+      /Analisar 1 partida de todas as datas\?/,
+    );
+  });
+
+  it("exibe Ver todas as datas quando lista fica vazia só pelo período e Limpar filtros quando há outros filtros", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 1));
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      { ...sampleGames[0], id: 30, black: "AntigaOponente", date: "2026.10.01", user_color: "White" },
+    ]);
+
+    renderScreen();
+    expect(await screen.findByText("Nenhuma partida nos últimos 7 dias.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Limpar filtros" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Brancas" }));
+    expect(
+      screen.getByText("Nenhuma partida com esses filtros nos últimos 7 dias."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ver todas as datas" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Limpar filtros" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(screen.getByRole("button", { name: "7 dias" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Nenhuma partida nos últimos 7 dias.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ver todas as datas" }));
+    expect(screen.getByRole("button", { name: "Tudo" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AntigaOponente")).toBeInTheDocument();
   });
 });

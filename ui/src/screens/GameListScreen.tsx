@@ -31,6 +31,7 @@ import {
   pendingBatchGames,
   type GamesFilterState,
 } from "../lib/games";
+import { periodBatchPhrase, periodEmptyPhrase } from "../lib/period";
 import { formatSkippedNotice, useSync } from "../lib/sync";
 
 const PAGE_SIZE = 100;
@@ -120,6 +121,15 @@ export function GameListScreen({
 
   const availability = useMemo(() => filterAvailability(games), [games]);
   const filtered = useMemo(() => filterGames(games, filters), [games, filters]);
+  const hasGamesInAllDates = useMemo(
+    () => filters.period !== "all" && filterGames(games, { ...filters, period: "all" }).length > 0,
+    [games, filters],
+  );
+  const hasOtherFilters =
+    filters.color !== "all" ||
+    filters.result !== "all" ||
+    filters.status !== "all" ||
+    filters.query.trim() !== "";
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const counters = useMemo(() => countGames(games, filtered), [games, filtered]);
   const batchGames = useMemo(() => pendingBatchGames(filtered), [filtered]);
@@ -306,7 +316,7 @@ export function GameListScreen({
       {confirmBatch && !activeBatch && (
         <div role="region" aria-label="Confirmar análise em lote" className="banner banner--info banner--action">
           <span>
-            {`Analisar ${batchGames.length} ${batchGames.length === 1 ? "partida" : "partidas"}? ${formatBatchEstimate(batchGames, analysis.queue?.ms_per_position ?? null)} Você pode cancelar quando quiser, e o que já foi analisado fica salvo.`}
+            {`Analisar ${batchGames.length} ${batchGames.length === 1 ? "partida" : "partidas"} ${periodBatchPhrase(filters.period)}? ${formatBatchEstimate(batchGames, analysis.queue?.ms_per_position ?? null)} Você pode cancelar quando quiser, e o que já foi analisado fica salvo.`}
           </span>
           <div className="form-actions">
             <button
@@ -428,6 +438,19 @@ export function GameListScreen({
               games={visible}
               onReview={onSelectGame}
               onClearFilters={() => setFilters(defaultGamesFilters)}
+              emptyMessage={
+                filters.period !== "all" && hasGamesInAllDates
+                  ? hasOtherFilters
+                    ? `Nenhuma partida com esses filtros ${periodEmptyPhrase(filters.period)}.`
+                    : `Nenhuma partida ${periodEmptyPhrase(filters.period)}.`
+                  : "Nenhuma partida com esses filtros."
+              }
+              onShowAllDates={
+                filters.period !== "all" && hasGamesInAllDates
+                  ? () => setFilters({ ...filters, period: "all" })
+                  : undefined
+              }
+              showClearFilters={!hasGamesInAllDates || hasOtherFilters}
             />
             {visible.length < filtered.length && (
               <div className="table-footer">

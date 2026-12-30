@@ -13,6 +13,27 @@ const DAYS_BEFORE: Record<Exclude<DashboardRange, "all">, number> = {
   "90d": 89,
 };
 
+const BATCH_PHRASE: Record<DashboardRange, string> = {
+  "7d": "dos últimos 7 dias",
+  "30d": "dos últimos 30 dias",
+  "90d": "dos últimos 90 dias",
+  all: "de todas as datas",
+};
+
+const EMPTY_PERIOD_PHRASE: Record<Exclude<DashboardRange, "all">, string> = {
+  "7d": "nos últimos 7 dias",
+  "30d": "nos últimos 30 dias",
+  "90d": "nos últimos 90 dias",
+};
+
+export function periodBatchPhrase(period: DashboardRange): string {
+  return BATCH_PHRASE[period];
+}
+
+export function periodEmptyPhrase(period: Exclude<DashboardRange, "all">): string {
+  return EMPTY_PERIOD_PHRASE[period];
+}
+
 /** Primeira data incluída, em AAAA.MM.DD (UTC); null em "all". */
 export function periodStart(period: DashboardRange, now: Date): string | null {
   if (period === "all") return null;
