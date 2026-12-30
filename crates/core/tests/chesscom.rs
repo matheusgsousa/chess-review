@@ -1,7 +1,7 @@
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{
     months_in_last_90_days, parse_archive, parse_archives, sync_with_sleep_hook, ChessComSource,
-    HttpSource, Interruption, Month, RemoteGame, SyncError, SyncProgress, SyncRange,
+    HttpSource, Interruption, Month, MonthArchive, RemoteGame, SyncError, SyncProgress, SyncRange,
 };
 use chess_review_core::service::{AppService, Settings};
 use chess_review_core::store::Store;
@@ -963,5 +963,106 @@ fn full_sync_records_full_sync_user_only_when_complete() {
     assert_eq!(
         store.get_setting("full_sync_user").unwrap(),
         Some("jogadora".to_string())
+    );
+}
+
+#[test]
+fn http_source_detects_stale_cache_headers() {
+    let empty_json = r#"{"games":[]}"#.to_string();
+    let base = spawn_http_server(vec![
+        // 1. Age acima de max-age + 10 (max-age=5, Age=16 -> 16 > 15 -> stale 16s)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "16")],
+            empty_json.clone(),
+        ),
+        // 2. Age exatamente em max-age + 10 (max-age=5, Age=15 -> None)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "15")],
+            empty_json.clone(),
+        ),
+        // 3. Age ausente -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5")],
+            empty_json.clone(),
+        ),
+        // 4. Age inválido -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "abc")],
+            empty_json.clone(),
+        ),
+        // 5. max-age ausente (apenas s-maxage), Age: 10 -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "s-maxage=300"), ("Age", "10")],
+            empty_json.clone(),
+        ),
+        // 6. max-age ausente, Age: 11 -> Some(11s)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public"), ("Age", "11")],
+            empty_json.clone(),
+        ),
+        // 7. Cache-Control com case-insensitive e aspas em max-age="5", Age=16 -> Some(16s)
+        (
+            "200 OK",
+            vec![
+                ("Cache-Control", r#"PUBLIC, MAX-AGE="5", s-maxage=60"#),
+                ("Age", "16"),
+            ],
+            empty_json.clone(),
+        ),
+        // 8. 404 com Age velho -> stale_age Some(20s), games vazio
+        (
+            "404 Not Found",
+            vec![("Cache-Control", "max-age=5"), ("Age", "20")],
+            String::new(),
+        ),
+        // 9. 410 com Age velho -> stale_age Some(30s), games vazio
+        (
+            "410 Gone",
+            vec![("Cache-Control", "max-age=5"), ("Age", "30")],
+            String::new(),
+        ),
+    ]);
+
+    let http = HttpSource::with_base_url("test", &base);
+    let month = m(2026, 12);
+
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(16)),
+        }
+    );
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap().stale_age,
+        Some(Duration::from_secs(11))
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap().stale_age,
+        Some(Duration::from_secs(16))
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(20)),
+        }
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(30)),
+        }
     );
 }
