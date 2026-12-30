@@ -11,6 +11,7 @@ import { OpeningsTable } from "../components/dashboard/OpeningsTable";
 import { Segmented } from "../components/ui/Segmented";
 import { useAnalysisContext } from "../lib/analysis";
 import { errorMessage, formatAccuracy, formatPercent } from "../lib/format";
+import { PERIOD_OPTIONS } from "../lib/period";
 import { useSync } from "../lib/sync";
 
 interface Props {
@@ -20,12 +21,6 @@ interface Props {
   onOpenGames: () => void;
   onOpenSettings: () => void;
 }
-
-const RANGE_OPTIONS: { value: DashboardRange; label: string }[] = [
-  { value: "30d", label: "30 dias" },
-  { value: "90d", label: "90 dias" },
-  { value: "all", label: "Tudo" },
-];
 
 export function DashboardScreen({
   range,
@@ -78,7 +73,7 @@ export function DashboardScreen({
             showLabel={false}
             value={range}
             onChange={onRangeChange}
-            options={RANGE_OPTIONS}
+            options={PERIOD_OPTIONS}
           />
         </div>
       </header>

@@ -264,6 +264,9 @@ describe("DashboardScreen", () => {
     const { onRangeChange } = renderDashboard({ range: "30d" });
 
     await screen.findByText("Total de partidas");
+    await user.click(screen.getByRole("button", { name: "7 dias" }));
+    expect(onRangeChange).toHaveBeenCalledWith("7d");
+
     await user.click(screen.getByRole("button", { name: "90 dias" }));
     expect(onRangeChange).toHaveBeenCalledWith("90d");
 
