@@ -1,14 +1,37 @@
-# Temporary agent workspace (handoff state, scratch scripts, transient artifacts)
+# Instruções internas de agentes e documentação de planejamento local
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+docs/
 .agent-workspace/
 
-# Local credentials
+# Configurações locais de IDEs e agentes de IA
+.vscode/
+.idea/
+.claude/
+.gemini/
+.cursor/
+.codex/
+.aider*
+*settings.local*
+
+# Credenciais, chaves, assinaturas e bancos locais
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.minisign
+*.sig
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Artefatos de build e binários baixados em release local
 target/
 node_modules/
 dist/
-*.db
 *.tsbuildinfo
 dist-release/
 src-tauri/resources/stockfish

@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Revisão lance a lance de partidas de xadrez com Stockfish 19 embutido"
 arch=('x86_64')
 url="https://github.com/matheusgsousa/chess-review"
-license=('MIT' 'GPL-3.0-or-later' 'BSD-3-Clause')
+license=('LicenseRef-PolyForm-Noncommercial-1.0.0' 'GPL-3.0-or-later' 'BSD-3-Clause')
 depends=('webkit2gtk-4.1' 'gtk3')
 options=('!strip' '!debug')
 
@@ -17,6 +17,11 @@ package() {
 
   install -Dm755 "$root/src-tauri/resources/stockfish" \
     "$pkgdir/usr/lib/chess-review/resources/stockfish"
+
+  if [ -f "$root/LICENSE" ]; then
+    install -Dm644 "$root/LICENSE" \
+      "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  fi
 
   if [ -f "$root/src-tauri/resources/COPYING" ]; then
     install -Dm644 "$root/src-tauri/resources/COPYING" \

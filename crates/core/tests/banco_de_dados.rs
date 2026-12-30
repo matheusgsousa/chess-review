@@ -10,7 +10,11 @@ struct DocCol {
     nullable: bool,
 }
 
-fn doc_path() -> PathBuf {
+fn schema_doc_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/esquema-sqlite.md")
+}
+
+fn local_docs_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/banco-de-dados.md")
 }
 
@@ -185,31 +189,49 @@ fn banco_de_dados_doc_matches_migrated_sqlite() {
     let conn = Connection::open(&db_path).unwrap();
     let (db_tables, db_fks) = read_db_schema(&conn);
 
-    let md = std::fs::read_to_string(doc_path()).unwrap();
+    assert_doc_matches(&schema_doc_path(), &db_tables, &db_fks);
+
+    let local_doc = local_docs_path();
+    if local_doc.exists() {
+        assert_doc_matches(&local_doc, &db_tables, &db_fks);
+    }
+}
+
+fn assert_doc_matches(path: &PathBuf, db_tables: &TableMap, db_fks: &FkSet) {
+    let md = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("falha ao ler {}: {e}", path.display()));
     let doc_tables = parse_doc_tables(&md);
     let (mermaid_tables, mermaid_fks) = parse_mermaid(&md);
 
     let db_names: BTreeSet<String> = db_tables.keys().cloned().collect();
     let doc_names: BTreeSet<String> = doc_tables.keys().cloned().collect();
     assert_eq!(
-        db_names, doc_names,
-        "tabelas do banco vs docs/banco-de-dados.md"
+        db_names,
+        doc_names,
+        "tabelas do banco vs {}",
+        path.display()
     );
     assert_eq!(
-        db_names, mermaid_tables,
-        "tabelas do banco vs diagrama mermaid"
+        db_names,
+        mermaid_tables,
+        "tabelas do banco vs diagrama mermaid em {}",
+        path.display()
     );
 
-    for (name, db_cols) in &db_tables {
+    for (name, db_cols) in db_tables {
         let doc_cols = &doc_tables[name];
         assert_eq!(
-            db_cols, doc_cols,
-            "colunas da tabela `{name}` divergem entre banco e docs/banco-de-dados.md"
+            db_cols,
+            doc_cols,
+            "colunas da tabela `{name}` divergem entre banco e {}",
+            path.display()
         );
     }
 
     assert_eq!(
-        db_fks, mermaid_fks,
-        "chaves estrangeiras do banco vs diagrama mermaid"
+        db_fks,
+        &mermaid_fks,
+        "chaves estrangeiras do banco vs diagrama mermaid em {}",
+        path.display()
     );
 }
