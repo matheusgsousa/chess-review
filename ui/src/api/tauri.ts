@@ -156,6 +156,7 @@ export interface SyncReport {
   months_done: number;
   months_total: number;
   interrupted: Interruption | null;
+  stale_secs: number | null;
 }
 
 export interface ReviewPayload {

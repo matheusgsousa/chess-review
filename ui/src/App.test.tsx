@@ -396,6 +396,7 @@ describe("App", () => {
         months_done: 1,
         months_total: 1,
         interrupted: null,
+        stale_secs: null,
       });
       vi.mocked(tauriApi.saveSettings).mockResolvedValue();
 
@@ -447,6 +448,7 @@ describe("App", () => {
         months_done: 1,
         months_total: 1,
         interrupted: null,
+        stale_secs: null,
       });
 
       render(<App />);
@@ -643,6 +645,7 @@ describe("App", () => {
       months_done: 1,
       months_total: 1,
       interrupted: null,
+      stale_secs: null,
     };
 
     beforeEach(() => {
@@ -805,6 +808,7 @@ describe("App", () => {
         months_done: 0,
         months_total: 1,
         interrupted: { kind: "cancelled" },
+        stale_secs: null,
       });
 
       render(<App />);

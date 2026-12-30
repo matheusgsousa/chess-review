@@ -18,6 +18,7 @@ import {
   type SyncReport,
 } from "../api/tauri";
 import { errorMessage } from "./format";
+import { formatEstimatedDuration } from "./games";
 
 export interface SyncState {
   syncing: boolean;
@@ -47,8 +48,19 @@ export function formatSkippedNotice(variants: number, unreadable: number): strin
   return `${parts.join(" e ")} ${verb}.`;
 }
 
+function formatStaleNotice(
+  staleSecs: number | null,
+  interrupted: SyncReport["interrupted"],
+): string | null {
+  if (staleSecs === null || interrupted?.kind === "cancelled") return null;
+  return `O chess.com ainda está entregando dados de ${formatEstimatedDuration(staleSecs)} atrás. Se faltar alguma partida, sincronize de novo em instantes.`;
+}
+
 function formatSyncOutcome(report: SyncReport, isAuto: boolean): { status: string | null; error: string | null } {
   const skipped = formatSkippedNotice(report.skipped_variants, report.skipped_unreadable);
+  const stale = formatStaleNotice(report.stale_secs, report.interrupted);
+  const appendNotices = (base: string) => [base, skipped, stale].filter(Boolean).join(" ");
+
   if (report.interrupted) {
     if (
       report.interrupted.kind === "cancelled" &&
@@ -64,16 +76,16 @@ function formatSyncOutcome(report: SyncReport, isAuto: boolean): { status: strin
         ? `Sincronização cancelada (${saved}).`
         : `Sincronização interrompida (${saved}): ${report.interrupted.message}`;
     return {
-      status: skipped ? `${base} ${skipped}` : base,
+      status: appendNotices(base),
       error: null,
     };
   }
   if (isAuto && report.new_games === 0 && !skipped) {
-    return { status: null, error: null };
+    return { status: stale, error: null };
   }
   const main = `${report.new_games} nova(s) partida(s) sincronizada(s).`;
   return {
-    status: skipped ? `${main} ${skipped}` : main,
+    status: appendNotices(main),
     error: null,
   };
 }

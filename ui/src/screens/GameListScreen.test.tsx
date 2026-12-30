@@ -66,6 +66,7 @@ function syncReport(
     months_done: 1,
     months_total: 1,
     interrupted: null,
+    stale_secs: null,
     ...extra,
   };
 }
