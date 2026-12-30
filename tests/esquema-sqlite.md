@@ -1,6 +1,6 @@
-# Banco de dados
+# Esquema SQLite (`chess-review.db`)
 
-Conferido por [`crates/core/tests/banco_de_dados.rs`](../crates/core/tests/banco_de_dados.rs): ele falha se uma tabela, coluna, tipo, nulabilidade ou chave estrangeira mudar no banco e aqui não.
+Contrato público do banco local conferido automaticamente por [`crates/core/tests/banco_de_dados.rs`](../crates/core/tests/banco_de_dados.md). O teste falha se qualquer tabela, coluna, tipo, nulabilidade ou chave estrangeira mudar no código e não estiver refletida aqui.
 
 ## Convenções
 
@@ -103,9 +103,9 @@ Cache derivado com resumo de lances, abertura e precisão de cada partida para l
 ### `sync_months`
 Registro de meses fechados já sincronizados integralmente para cada usuário do chess.com.
 
-- **Quem grava:** `AppService::sync_games` (na mesma transação que grava as partidas do mês).
+- **Quem grava:** `AppService::sync_games` (na mesma transação que grava as partidas do mês), quando o mês já havia passado da carência de 48 h no instante da cópia recebida (`now - idade da cópia`).
 - **Quem lê:** `AppService::sync_games` (para pular meses fechados já buscados).
-- **Regras:** chave primária composta `(username, month)`; `month` validado como `AAAA-MM` com mês entre `01` e `12`. Um mês só é gravado como fechado quando já havia passado das 48 h de carência no instante da cópia recebida (`now - idade da cópia`), evitando fechar um mês com dados ainda sujeitos a atualização.
+- **Regras:** chave primária composta `(username, month)`; `month` validado como `AAAA-MM` com mês entre `01` e `12`.
 
 | Coluna | Tipo | Nulo | Para que serve |
 |---|---|---|---|
