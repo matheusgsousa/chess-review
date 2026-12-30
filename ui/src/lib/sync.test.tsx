@@ -1,4 +1,4 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
 import { SyncProvider, useSync } from "./sync";
@@ -21,7 +21,20 @@ const emptyReport: tauriApi.SyncReport = {
   months_done: 1,
   months_total: 1,
   interrupted: null,
+  stale_secs: null,
 };
+
+function SyncStatusView() {
+  const { status, start } = useSync();
+  return (
+    <div>
+      <button type="button" onClick={() => start("recent")}>
+        Sincronizar
+      </button>
+      {status && <p role="status">{status}</p>}
+    </div>
+  );
+}
 
 function SyncTrigger({ onReady }: { onReady: (start: () => void) => void }) {
   const { start } = useSync();
@@ -99,5 +112,86 @@ describe("SyncProvider", () => {
       triggerStart();
     });
     await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(2));
+  });
+
+  it("mostra aviso de dados velhos na sincronização automática sem novidades", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue({
+      ...emptyReport,
+      stale_secs: 40,
+    });
+
+    render(
+      <SyncProvider>
+        <SyncStatusView />
+      </SyncProvider>,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "O chess.com ainda está entregando dados de 40 s atrás. Se faltar alguma partida, sincronize de novo em instantes.",
+    );
+  });
+
+  it("mostra aviso de dados velhos após o resultado da sincronização manual", async () => {
+    vi.mocked(tauriApi.syncGames)
+      .mockResolvedValueOnce(emptyReport)
+      .mockResolvedValueOnce({
+        ...emptyReport,
+        new_games: 2,
+        stale_secs: 1560,
+      });
+
+    render(
+      <SyncProvider>
+        <SyncStatusView />
+      </SyncProvider>,
+    );
+
+    await waitFor(() => expect(tauriApi.syncGames).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      screen.getByRole("button", { name: "Sincronizar" }).click();
+    });
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "2 nova(s) partida(s) sincronizada(s). O chess.com ainda está entregando dados de 26 min atrás. Se faltar alguma partida, sincronize de novo em instantes.",
+    );
+  });
+
+  it("não mostra aviso de dados velhos quando a sincronização é cancelada", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue({
+      ...emptyReport,
+      new_games: 1,
+      interrupted: { kind: "cancelled" },
+      stale_secs: 120,
+    });
+
+    render(
+      <SyncProvider>
+        <SyncStatusView />
+      </SyncProvider>,
+    );
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Sincronização cancelada (1 nova(s) partida(s) salva(s)).");
+    expect(status.textContent).not.toContain("ainda está entregando");
+  });
+
+  it("mostra aviso de dados velhos após falha em mês posterior", async () => {
+    vi.mocked(tauriApi.syncGames).mockResolvedValue({
+      ...emptyReport,
+      new_games: 1,
+      interrupted: { kind: "failed", message: "rede" },
+      stale_secs: 3900,
+    });
+
+    render(
+      <SyncProvider>
+        <SyncStatusView />
+      </SyncProvider>,
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Sincronização interrompida (1 nova(s) partida(s) salva(s)): rede O chess.com ainda está entregando dados de 1 h 5 min atrás. Se faltar alguma partida, sincronize de novo em instantes.",
+    );
   });
 });

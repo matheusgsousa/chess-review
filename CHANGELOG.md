@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+Filtro de período em **Partidas**, opção de **7 dias** no **Dashboard** e sincronização resiliente a cópias velhas do chess.com.
+
+- fix(core): `HttpSource` lê `Age` e `max-age` (com folga de 10 s, inclusive em 404/410) e `sync_with_sleep_hook` reconsulta meses ainda abertos após 2, 4 e 6 s (limite por sincronização), só grava o mês em `sync_months` quando `is_closed(now - idade)` e preenche `SyncReport.stale_secs` se alguma cópia continuar velha.
+- feat(ui): aviso na barra de sincronização (manual e automática) com o atraso formatado (`stale_secs`) quando o chess.com ainda está entregando dados velhos.
+- feat(ui): filtro **Período** (`7 dias`, `30 dias`, `90 dias` e `Tudo`, iniciando em `7 dias`) em **Partidas**, integrado à contagem e confirmação do lote e ao estado vazio (**Ver todas as datas** e **Limpar filtros**).
+- feat(core,ui): opção **7 dias** no seletor de período do **Dashboard** (`DashboardRange::Days7`), mantendo `30 dias` como padrão.
+
 ## 0.6.2
 
 Símbolos dos lances centralizados e ajustes visuais.

@@ -173,11 +173,25 @@ pub struct SyncReport {
     pub months_done: usize,
     pub months_total: usize,
     pub interrupted: Option<Interruption>,
+    pub stale_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonthArchive {
+    pub games: Vec<RemoteGame>,
+    pub stale_age: Option<Duration>,
 }
 
 pub trait ChessComSource {
     fn months(&self, user: &str) -> Result<Vec<Month>, SyncError>;
     fn games(&self, user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError>;
+
+    fn archive(&self, user: &str, month: Month) -> Result<MonthArchive, SyncError> {
+        Ok(MonthArchive {
+            games: self.games(user, month)?,
+            stale_age: None,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -287,6 +301,7 @@ pub fn sync_with_sleep_hook(
         months_done: 0,
         months_total: 0,
         interrupted: Some(Interruption::Cancelled),
+        stale_secs: None,
     };
 
     if cancel.load(Ordering::Relaxed) {
@@ -327,7 +342,11 @@ pub fn sync_with_sleep_hook(
         months_done: 0,
         months_total: target_months.len(),
         interrupted: None,
+        stale_secs: None,
     };
+
+    const STALE_RETRY_WAITS_SECS: [u64; 3] = [2, 4, 6];
+    let mut stale_retry_idx = 0usize;
 
     for month in target_months {
         if cancel.load(Ordering::Relaxed) {
@@ -342,9 +361,9 @@ pub fn sync_with_sleep_hook(
             new_games: report.new_games,
         });
 
-        let remote_games =
-            match retry_with_backoff(cancel, &mut on_sleep, || source.games(user, month)) {
-                RetryOutcome::Ok(games) => games,
+        let mut best =
+            match retry_with_backoff(cancel, &mut on_sleep, || source.archive(user, month)) {
+                RetryOutcome::Ok(archive) => archive,
                 RetryOutcome::Cancelled => {
                     report.interrupted = Some(Interruption::Cancelled);
                     return Ok(report);
@@ -360,8 +379,29 @@ pub fn sync_with_sleep_hook(
                 }
             };
 
+        let mut cancelled_during_stale_wait = false;
+        while is_relevant_stale(month, &best, now) && stale_retry_idx < STALE_RETRY_WAITS_SECS.len()
+        {
+            let wait = Duration::from_secs(STALE_RETRY_WAITS_SECS[stale_retry_idx]);
+            if cancel.load(Ordering::Relaxed) || !on_sleep(wait) || cancel.load(Ordering::Relaxed) {
+                cancelled_during_stale_wait = true;
+                break;
+            }
+            stale_retry_idx += 1;
+            match source.archive(user, month) {
+                Ok(candidate) => {
+                    let is_newer =
+                        candidate.stale_age.is_none() || candidate.stale_age < best.stale_age;
+                    if is_newer && candidate.games.len() >= best.games.len() {
+                        best = candidate;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
         let mut prepared: Vec<(String, Headers, String)> = Vec::new();
-        for remote in remote_games {
+        for remote in best.games {
             if !remote.rules.eq_ignore_ascii_case("chess") {
                 report.skipped_variants += 1;
                 continue;
@@ -399,7 +439,11 @@ pub fn sync_with_sleep_hook(
             }
         }
 
-        let closed_at = month.is_closed(now).then_some(now);
+        let used_age = best
+            .stale_age
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or(0);
+        let closed_at = month.is_closed(now.saturating_sub(used_age)).then_some(now);
         let new_in_month =
             match store.save_month_games(user, &month.to_string(), closed_at, &prepared) {
                 Ok(n) => n,
@@ -416,15 +460,39 @@ pub fn sync_with_sleep_hook(
         report.new_games += new_in_month;
         report.months_done += 1;
 
+        if month_stale_still_open(month, best.stale_age, now) {
+            if let Some(age) = best.stale_age {
+                let secs = age.as_secs();
+                report.stale_secs = Some(report.stale_secs.map_or(secs, |prev| prev.max(secs)));
+            }
+        }
+
         on_progress(SyncProgress {
             month,
             done: report.months_done,
             total: report.months_total,
             new_games: report.new_games,
         });
+
+        if cancelled_during_stale_wait {
+            report.interrupted = Some(Interruption::Cancelled);
+            return Ok(report);
+        }
     }
 
     Ok(report)
+}
+
+fn month_stale_still_open(month: Month, stale_age: Option<Duration>, now: i64) -> bool {
+    let Some(age) = stale_age else {
+        return false;
+    };
+    let age_secs = i64::try_from(age.as_secs()).unwrap_or(i64::MAX);
+    !month.is_closed(now.saturating_sub(age_secs))
+}
+
+fn is_relevant_stale(month: Month, archive: &MonthArchive, now: i64) -> bool {
+    month_stale_still_open(month, archive.stale_age, now)
 }
 
 enum RetryOutcome<T> {
@@ -510,6 +578,14 @@ impl HttpSource {
     }
 
     fn get_text(&self, url: &str, user_for_404: Option<&str>) -> Result<Option<String>, SyncError> {
+        Ok(self.get_text_with_stale(url, user_for_404)?.0)
+    }
+
+    fn get_text_with_stale(
+        &self,
+        url: &str,
+        user_for_404: Option<&str>,
+    ) -> Result<(Option<String>, Option<Duration>), SyncError> {
         let mut resp = self
             .agent
             .get(url)
@@ -518,6 +594,7 @@ impl HttpSource {
             .map_err(|e| SyncError::Network(e.to_string()))?;
 
         let status = resp.status().as_u16();
+        let stale_age = stale_age_from_headers(resp.headers());
         match status {
             200..=299 => {
                 let body = resp
@@ -526,13 +603,13 @@ impl HttpSource {
                     .limit(MAX_BODY_BYTES)
                     .read_to_string()
                     .map_err(|e| SyncError::Network(e.to_string()))?;
-                Ok(Some(body))
+                Ok((Some(body), stale_age))
             }
             404 => match user_for_404 {
                 Some(user) => Err(SyncError::UserNotFound(user.to_string())),
-                None => Ok(None),
+                None => Ok((None, stale_age)),
             },
-            410 => Ok(None),
+            410 => Ok((None, stale_age)),
             429 => {
                 let retry_after = resp
                     .headers()
@@ -545,6 +622,46 @@ impl HttpSource {
             500..=599 => Err(SyncError::Network(format!("HTTP {status}"))),
             other => Err(SyncError::BadResponse(format!("HTTP {other}"))),
         }
+    }
+}
+
+const STALE_LEEWAY_SECS: u64 = 10;
+
+fn parse_max_age(headers: &ureq::http::HeaderMap) -> u64 {
+    for value in headers.get_all("Cache-Control") {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for part in text.split(',') {
+            let Some((name, raw)) = part.split_once('=') else {
+                continue;
+            };
+            if !name.trim().eq_ignore_ascii_case("max-age") {
+                continue;
+            }
+            let raw = raw.trim();
+            let unquoted = raw
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(raw);
+            if let Ok(secs) = unquoted.parse::<u64>() {
+                return secs;
+            }
+        }
+    }
+    0
+}
+
+fn stale_age_from_headers(headers: &ureq::http::HeaderMap) -> Option<Duration> {
+    let age = headers
+        .get("Age")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())?;
+    let max_age = parse_max_age(headers);
+    if age > max_age.saturating_add(STALE_LEEWAY_SECS) {
+        Some(Duration::from_secs(age))
+    } else {
+        None
     }
 }
 
@@ -570,14 +687,20 @@ impl ChessComSource for HttpSource {
     }
 
     fn games(&self, user: &str, month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+        Ok(self.archive(user, month)?.games)
+    }
+
+    fn archive(&self, user: &str, month: Month) -> Result<MonthArchive, SyncError> {
         let user = validate_username(user)?;
         let url = format!(
             "{}/pub/player/{user}/games/{:04}/{:02}",
             self.base_url, month.year, month.month
         );
-        match self.get_text(&url, None)? {
-            Some(body) => parse_archive(&body),
-            None => Ok(vec![]),
-        }
+        let (body, stale_age) = self.get_text_with_stale(&url, None)?;
+        let games = match body {
+            Some(body) => parse_archive(&body)?,
+            None => vec![],
+        };
+        Ok(MonthArchive { games, stale_age })
     }
 }

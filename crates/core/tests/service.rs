@@ -925,6 +925,40 @@ fn get_dashboard_stats_filters_ranges_and_handles_undecided_and_colors() {
 }
 
 #[test]
+fn get_dashboard_stats_7d_boundary_and_deserialization() {
+    use chess_review_core::service::DashboardRange;
+
+    let parsed: DashboardRange = serde_json::from_str(r#""7d""#).unwrap();
+    assert_eq!(parsed, DashboardRange::Days7);
+
+    let store = Store::open_in_memory().unwrap();
+    let book = OpeningBook::empty();
+    let svc = AppService::new(&store, &book);
+    svc.save_settings(&Settings {
+        chesscom_user: "JogadorA".into(),
+        ..Settings::default()
+    })
+    .unwrap();
+
+    // now = 2026-12-20 12:00:00 UTC -> 7d inclui >= 2026.12.14 (hoje + 6 dias anteriores)
+    let now = 1_797_768_000;
+    let pgn = [
+        // 1. 6 dias atrás (2026.12.14) -> entra em 7d
+        "[White \"JogadorA\"]\n[Black \"Oponente1\"]\n[Result \"1-0\"]\n[Date \"2026.12.14\"]\n\n1. e4 e5 1-0\n",
+        // 2. 7 dias atrás (2026.12.13) -> fora de 7d
+        "[White \"JogadorA\"]\n[Black \"Oponente2\"]\n[Result \"0-1\"]\n[Date \"2026.12.13\"]\n\n1. d4 d5 0-1\n",
+        // 3. Data inválida -> fora de 7d
+        "[White \"JogadorA\"]\n[Black \"Oponente3\"]\n[Result \"1-0\"]\n[Date \"????.??.??\"]\n\n1. c4 c5 1-0\n",
+    ]
+    .join("\n");
+    svc.import_pgn(&pgn).unwrap();
+
+    let s7 = svc.get_dashboard_stats(DashboardRange::Days7, now).unwrap();
+    assert_eq!(s7.total_games, 1);
+    assert_eq!(s7.wins, 1);
+}
+
+#[test]
 fn get_dashboard_stats_aggregates_trend_move_distribution_and_top_openings() {
     use chess_review_core::engine::{Analysis, Score};
     use chess_review_core::service::DashboardRange;

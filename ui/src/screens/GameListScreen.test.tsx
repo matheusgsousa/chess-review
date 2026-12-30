@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "../api/tauri";
 import { AnalysisProvider } from "../lib/analysis";
 import { SyncProvider } from "../lib/sync";
@@ -66,6 +66,7 @@ function syncReport(
     months_done: 1,
     months_total: 1,
     interrupted: null,
+    stale_secs: null,
     ...extra,
   };
 }
@@ -89,6 +90,8 @@ const invite =
 
 describe("GameListScreen", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
     vi.resetAllMocks();
     vi.mocked(tauriApi.getSettings).mockResolvedValue(settingsFor("JogadorA"));
     vi.mocked(tauriApi.onSyncProgress).mockResolvedValue(() => {});
@@ -102,6 +105,10 @@ describe("GameListScreen", () => {
       ms_per_position: null,
       stopped: null,
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("sincroniza ao abrir e exibe partidas locais mesmo quando a rede falha", async () => {
@@ -430,7 +437,7 @@ describe("GameListScreen", () => {
 
     await user.click(batchBtn);
     expect(
-      screen.getByText(/Analisar 2 partidas\? O tempo depende do computador\./),
+      screen.getByText(/Analisar 2 partidas dos últimos 7 dias\? O tempo depende do computador\./),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Confirmar análise em lote" }));
@@ -539,5 +546,78 @@ describe("GameListScreen", () => {
     expect(alerts.some((a) => a.textContent?.includes("PGN inválido"))).toBe(true);
     const statuses = screen.getAllByRole("status");
     expect(statuses.some((s) => s.textContent?.includes("2 nova(s) partida(s) sincronizada(s)."))).toBe(true);
+  });
+
+  it("abre em 7 dias por padrão e atualiza a lista ao trocar de período", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 3));
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      { ...sampleGames[0], id: 10, black: "Recente7d", date: "2026.12.14" },
+      { ...sampleGames[0], id: 11, black: "Antiga30d", date: "2026.12.13" },
+      { ...sampleGames[0], id: 12, black: "SemData", date: "????.??.??" },
+    ]);
+
+    renderScreen();
+    expect(await screen.findByText("Recente7d")).toBeInTheDocument();
+    expect(screen.queryByText("Antiga30d")).not.toBeInTheDocument();
+    expect(screen.queryByText("SemData")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "7 dias" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "30 dias" }));
+    expect(screen.getByText("Antiga30d")).toBeInTheDocument();
+    expect(screen.queryByText("SemData")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Tudo" }));
+    expect(screen.getByText("SemData")).toBeInTheDocument();
+  });
+
+  it("informa o período na confirmação do lote", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 1));
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      { ...sampleGames[0], id: 20, black: "Pendente7d", date: "2026.12.20", analysis: { status: "none" } },
+    ]);
+
+    renderScreen();
+    await screen.findByText("Pendente7d");
+
+    await user.click(screen.getByRole("button", { name: /Analisar pendentes em lote/i }));
+    expect(screen.getByRole("region", { name: "Confirmar análise em lote" })).toHaveTextContent(
+      /Analisar 1 partida dos últimos 7 dias\?/,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    await user.click(screen.getByRole("button", { name: "Tudo" }));
+    await user.click(screen.getByRole("button", { name: /Analisar pendentes em lote/i }));
+    expect(screen.getByRole("region", { name: "Confirmar análise em lote" })).toHaveTextContent(
+      /Analisar 1 partida de todas as datas\?/,
+    );
+  });
+
+  it("exibe Ver todas as datas quando lista fica vazia só pelo período e Limpar filtros quando há outros filtros", async () => {
+    const user = userEvent.setup();
+    vi.mocked(tauriApi.syncGames).mockResolvedValue(syncReport(0, 1));
+    vi.mocked(tauriApi.listGames).mockResolvedValue([
+      { ...sampleGames[0], id: 30, black: "AntigaOponente", date: "2026.10.01", user_color: "White" },
+    ]);
+
+    renderScreen();
+    expect(await screen.findByText("Nenhuma partida nos últimos 7 dias.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Limpar filtros" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Brancas" }));
+    expect(
+      screen.getByText("Nenhuma partida com esses filtros nos últimos 7 dias."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ver todas as datas" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Limpar filtros" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Limpar filtros" }));
+    expect(screen.getByRole("button", { name: "7 dias" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Nenhuma partida nos últimos 7 dias.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Ver todas as datas" }));
+    expect(screen.getByRole("button", { name: "Tudo" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AntigaOponente")).toBeInTheDocument();
   });
 });

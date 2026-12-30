@@ -1,6 +1,8 @@
-import type { GameRow } from "../api/tauri";
+import type { DashboardRange, GameRow } from "../api/tauri";
+import { periodStart } from "./period";
 
 export interface GamesFilterState {
+  period: DashboardRange;
   color: "all" | "white" | "black";
   result: "all" | "win" | "loss" | "draw";
   status: "all" | "analyzed" | "pending";
@@ -8,6 +10,7 @@ export interface GamesFilterState {
 }
 
 export const defaultGamesFilters: GamesFilterState = {
+  period: "7d",
   color: "all",
   result: "all",
   status: "all",
@@ -41,9 +44,19 @@ export function filterAvailability(games: GameRow[]): FilterAvailability {
   };
 }
 
-export function filterGames(games: GameRow[], filters: GamesFilterState): GameRow[] {
+export function filterGames(
+  games: GameRow[],
+  filters: GamesFilterState,
+  now: Date = new Date(),
+): GameRow[] {
+  const start = periodStart(filters.period, now);
   const q = normalizeSearch(filters.query.trim());
   return games.filter((g) => {
+    if (start !== null) {
+      if (!g.date || !/^\d{4}\.\d{2}\.\d{2}$/.test(g.date) || g.date < start) {
+        return false;
+      }
+    }
     if (filters.color !== "all") {
       const want = filters.color === "white" ? "White" : "Black";
       if (g.user_color !== want) return false;

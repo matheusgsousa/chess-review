@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as tauriApi from "./api/tauri";
 import { App } from "./App";
 
@@ -75,7 +75,13 @@ function analysedReviewOf(id: number): tauriApi.ReviewPayload {
 
 describe("App", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
     vi.resetAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("leva do convite da lista até o campo de usuário em Configurações", async () => {
@@ -396,6 +402,7 @@ describe("App", () => {
         months_done: 1,
         months_total: 1,
         interrupted: null,
+        stale_secs: null,
       });
       vi.mocked(tauriApi.saveSettings).mockResolvedValue();
 
@@ -447,10 +454,14 @@ describe("App", () => {
         months_done: 1,
         months_total: 1,
         interrupted: null,
+        stale_secs: null,
       });
 
       render(<App />);
       await screen.findByText(/Oponente7/);
+
+      await user.click(screen.getByRole("button", { name: "30 dias" }));
+      expect(screen.getByRole("button", { name: "30 dias" })).toHaveAttribute("aria-pressed", "true");
 
       const search = screen.getByPlaceholderText(/Buscar por oponente/i);
       await user.type(search, "Oponente7");
@@ -466,6 +477,7 @@ describe("App", () => {
       );
 
       expect(await screen.findByPlaceholderText(/Buscar por oponente/i)).toHaveValue("Oponente7");
+      expect(screen.getByRole("button", { name: "30 dias" })).toHaveAttribute("aria-pressed", "true");
       expect(screen.queryByText("Outro")).not.toBeInTheDocument();
     });
   });
@@ -643,6 +655,7 @@ describe("App", () => {
       months_done: 1,
       months_total: 1,
       interrupted: null,
+      stale_secs: null,
     };
 
     beforeEach(() => {
@@ -805,6 +818,7 @@ describe("App", () => {
         months_done: 0,
         months_total: 1,
         interrupted: { kind: "cancelled" },
+        stale_secs: null,
       });
 
       render(<App />);

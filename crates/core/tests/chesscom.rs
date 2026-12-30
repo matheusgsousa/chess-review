@@ -1,7 +1,7 @@
 use chess_review_core::book::OpeningBook;
 use chess_review_core::chesscom::{
     months_in_last_90_days, parse_archive, parse_archives, sync_with_sleep_hook, ChessComSource,
-    HttpSource, Interruption, Month, RemoteGame, SyncError, SyncProgress, SyncRange,
+    HttpSource, Interruption, Month, MonthArchive, RemoteGame, SyncError, SyncProgress, SyncRange,
 };
 use chess_review_core::service::{AppService, Settings};
 use chess_review_core::store::Store;
@@ -964,4 +964,634 @@ fn full_sync_records_full_sync_user_only_when_complete() {
         store.get_setting("full_sync_user").unwrap(),
         Some("jogadora".to_string())
     );
+}
+
+#[test]
+fn http_source_detects_stale_cache_headers() {
+    let empty_json = r#"{"games":[]}"#.to_string();
+    let base = spawn_http_server(vec![
+        // 1. Age acima de max-age + 10 (max-age=5, Age=16 -> 16 > 15 -> stale 16s)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "16")],
+            empty_json.clone(),
+        ),
+        // 2. Age exatamente em max-age + 10 (max-age=5, Age=15 -> None)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "15")],
+            empty_json.clone(),
+        ),
+        // 3. Age ausente -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5")],
+            empty_json.clone(),
+        ),
+        // 4. Age inválido -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "public, max-age=5"), ("Age", "abc")],
+            empty_json.clone(),
+        ),
+        // 5. max-age ausente (apenas s-maxage), Age: 10 -> None
+        (
+            "200 OK",
+            vec![("Cache-Control", "s-maxage=300"), ("Age", "10")],
+            empty_json.clone(),
+        ),
+        // 6. max-age ausente, Age: 11 -> Some(11s)
+        (
+            "200 OK",
+            vec![("Cache-Control", "public"), ("Age", "11")],
+            empty_json.clone(),
+        ),
+        // 7. Cache-Control com case-insensitive e aspas em max-age="5", Age=16 -> Some(16s)
+        (
+            "200 OK",
+            vec![
+                ("Cache-Control", r#"PUBLIC, MAX-AGE="5", s-maxage=60"#),
+                ("Age", "16"),
+            ],
+            empty_json.clone(),
+        ),
+        // 8. 404 com Age velho -> stale_age Some(20s), games vazio
+        (
+            "404 Not Found",
+            vec![("Cache-Control", "max-age=5"), ("Age", "20")],
+            String::new(),
+        ),
+        // 9. 410 com Age velho -> stale_age Some(30s), games vazio
+        (
+            "410 Gone",
+            vec![("Cache-Control", "max-age=5"), ("Age", "30")],
+            String::new(),
+        ),
+    ]);
+
+    let http = HttpSource::with_base_url("test", &base);
+    let month = m(2026, 12);
+
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(16)),
+        }
+    );
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(http.archive("JogadorA", month).unwrap().stale_age, None);
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap().stale_age,
+        Some(Duration::from_secs(11))
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap().stale_age,
+        Some(Duration::from_secs(16))
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(20)),
+        }
+    );
+    assert_eq!(
+        http.archive("JogadorA", month).unwrap(),
+        MonthArchive {
+            games: vec![],
+            stale_age: Some(Duration::from_secs(30)),
+        }
+    );
+}
+
+struct ArchiveScriptSource {
+    months: Vec<Month>,
+    responses: RefCell<
+        std::collections::HashMap<
+            Month,
+            std::collections::VecDeque<Result<MonthArchive, SyncError>>,
+        >,
+    >,
+}
+
+impl ArchiveScriptSource {
+    fn new(
+        months: Vec<Month>,
+        entries: Vec<(Month, Vec<Result<MonthArchive, SyncError>>)>,
+    ) -> Self {
+        let mut map = std::collections::HashMap::new();
+        for (m, list) in entries {
+            map.insert(m, std::collections::VecDeque::from(list));
+        }
+        Self {
+            months,
+            responses: RefCell::new(map),
+        }
+    }
+}
+
+impl ChessComSource for ArchiveScriptSource {
+    fn months(&self, _user: &str) -> Result<Vec<Month>, SyncError> {
+        Ok(self.months.clone())
+    }
+
+    fn games(&self, _user: &str, _month: Month) -> Result<Vec<RemoteGame>, SyncError> {
+        unreachable!("sync deve chamar archive")
+    }
+
+    fn archive(&self, _user: &str, month: Month) -> Result<MonthArchive, SyncError> {
+        self.responses
+            .borrow_mut()
+            .get_mut(&month)
+            .and_then(|q| q.pop_front())
+            .unwrap_or(Ok(MonthArchive {
+                games: vec![],
+                stale_age: None,
+            }))
+    }
+}
+
+fn make_remote_game(id: &str, date: &str, white: &str, black: &str, end_time: i64) -> RemoteGame {
+    let url = format!("https://chess.com/g/{id}");
+    RemoteGame {
+        pgn: format!(
+            "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"{date}\"]\n[White \"{white}\"]\n[Black \"{black}\"]\n[Result \"1-0\"]\n[Link \"{url}\"]\n\n1. e4 e5 1-0\n"
+        ),
+        url,
+        end_time,
+        rules: "chess".into(),
+    }
+}
+
+#[test]
+fn stale_retry_succeeds_on_second_fresh_copy_with_2s_wait() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let dec = m(2026, 12);
+
+    let g1 = make_remote_game("1", "2026.12.20", "JogadorA", "Oponente1", now - 100);
+    let g2 = make_remote_game("2", "2026.12.20", "JogadorA", "Oponente2", now - 10);
+
+    let src = ArchiveScriptSource::new(
+        vec![dec],
+        vec![(
+            dec,
+            vec![
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: Some(Duration::from_secs(600)),
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1, g2],
+                    stale_age: None,
+                }),
+            ],
+        )],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    assert_eq!(sleeps, vec![Duration::from_secs(2)]);
+    assert_eq!(report.new_games, 2);
+    assert_eq!(report.stale_secs, None);
+}
+
+#[test]
+fn stale_retry_exhausts_waits_2_4_6_and_sets_stale_secs() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let dec = m(2026, 12);
+    let g1 = make_remote_game("1", "2026.12.20", "JogadorA", "Oponente1", now - 100);
+
+    let src = ArchiveScriptSource::new(
+        vec![dec],
+        vec![(
+            dec,
+            vec![
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: Some(Duration::from_secs(1600)),
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: Some(Duration::from_secs(1602)),
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: Some(Duration::from_secs(1606)),
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1],
+                    stale_age: Some(Duration::from_secs(1612)),
+                }),
+            ],
+        )],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        sleeps,
+        vec![
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(6)
+        ]
+    );
+    assert_eq!(report.new_games, 1);
+    assert_eq!(report.stale_secs, Some(1600));
+}
+
+#[test]
+fn two_open_months_share_12s_budget_and_report_max_stale_secs() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    // 2026-12-01 12:00 UTC: novembro está dentro da carência de 48h!
+    let now = unix_utc(2026, 12, 1, 12, 0, 0);
+    let dec = m(2026, 12);
+    let nov = m(2026, 11);
+
+    let g_dec = make_remote_game("dec", "2026.12.01", "JogadorA", "Oponente1", now - 60);
+    let g_nov = make_remote_game("nov", "2026.11.30", "JogadorA", "Oponente2", now - 86_400);
+
+    let src = ArchiveScriptSource::new(
+        vec![nov, dec],
+        vec![
+            (
+                dec,
+                vec![
+                    Ok(MonthArchive {
+                        games: vec![g_dec.clone()],
+                        stale_age: Some(Duration::from_secs(500)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_dec.clone()],
+                        stale_age: Some(Duration::from_secs(502)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_dec.clone()],
+                        stale_age: Some(Duration::from_secs(506)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_dec],
+                        stale_age: Some(Duration::from_secs(512)),
+                    }),
+                ],
+            ),
+            (
+                nov,
+                vec![Ok(MonthArchive {
+                    games: vec![g_nov],
+                    stale_age: Some(Duration::from_secs(900)),
+                })],
+            ),
+        ],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        sleeps,
+        vec![
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(6)
+        ]
+    );
+    assert_eq!(report.new_games, 2);
+    assert_eq!(report.stale_secs, Some(900));
+}
+
+#[test]
+fn network_error_and_429_during_stale_retry_stop_month_without_backoff_and_continue() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 1, 12, 0, 0);
+    let dec = m(2026, 12);
+    let nov = m(2026, 11);
+
+    let g_dec = make_remote_game("dec", "2026.12.01", "JogadorA", "Oponente1", now - 60);
+    let g_nov = make_remote_game("nov", "2026.11.30", "JogadorA", "Oponente2", now - 86_400);
+
+    let src = ArchiveScriptSource::new(
+        vec![nov, dec],
+        vec![
+            (
+                dec,
+                vec![
+                    Ok(MonthArchive {
+                        games: vec![g_dec],
+                        stale_age: Some(Duration::from_secs(200)),
+                    }),
+                    Err(SyncError::Network("timeout".into())),
+                ],
+            ),
+            (
+                nov,
+                vec![
+                    Ok(MonthArchive {
+                        games: vec![g_nov],
+                        stale_age: Some(Duration::from_secs(300)),
+                    }),
+                    Err(SyncError::RateLimited {
+                        retry_after: Some(Duration::from_secs(30)),
+                    }),
+                ],
+            ),
+        ],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    // Apenas as esperas de cópia velha (2s para dec, 4s para nov), sem backoff de 429 (30s).
+    assert_eq!(sleeps, vec![Duration::from_secs(2), Duration::from_secs(4)]);
+    assert_eq!(report.new_games, 2);
+    assert_eq!(report.months_done, 2);
+    assert_eq!(report.interrupted, None);
+    assert_eq!(report.stale_secs, Some(300));
+}
+
+#[test]
+fn newer_copy_with_fewer_games_does_not_replace_best() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let dec = m(2026, 12);
+    let g1 = make_remote_game("1", "2026.12.20", "JogadorA", "Oponente1", now - 100);
+    let g2 = make_remote_game("2", "2026.12.20", "JogadorA", "Oponente2", now - 50);
+
+    let src = ArchiveScriptSource::new(
+        vec![dec],
+        vec![(
+            dec,
+            vec![
+                Ok(MonthArchive {
+                    games: vec![g1.clone(), g2],
+                    stale_age: Some(Duration::from_secs(400)),
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: None,
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1.clone()],
+                    stale_age: None,
+                }),
+                Ok(MonthArchive {
+                    games: vec![g1],
+                    stale_age: None,
+                }),
+            ],
+        )],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.new_games, 2);
+    assert_eq!(report.stale_secs, Some(400));
+    assert_eq!(
+        sleeps,
+        vec![
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(6)
+        ]
+    );
+}
+
+#[test]
+fn cancel_during_stale_wait_saves_best_counts_month_and_returns_cancelled() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let dec = m(2026, 12);
+    let g1 = make_remote_game("1", "2026.12.20", "JogadorA", "Oponente1", now - 100);
+
+    let src = ArchiveScriptSource::new(
+        vec![dec],
+        vec![(
+            dec,
+            vec![Ok(MonthArchive {
+                games: vec![g1],
+                stale_age: Some(Duration::from_secs(250)),
+            })],
+        )],
+    );
+
+    let cancel = AtomicBool::new(false);
+    let mut progress_events = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &cancel,
+        |p| progress_events.push(p),
+        |_| {
+            cancel.store(true, Ordering::Relaxed);
+            false
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.new_games, 1);
+    assert_eq!(report.months_done, 1);
+    assert_eq!(report.stale_secs, Some(250));
+    assert_eq!(report.interrupted, Some(Interruption::Cancelled));
+    assert_eq!(progress_events.last().unwrap().done, 1);
+    assert_eq!(progress_events.last().unwrap().new_games, 1);
+}
+
+#[test]
+fn recently_closed_month_with_stale_copy_from_before_grace_is_not_marked_synced() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    // Novembro fecha em 2026-12-03 00:00:00 UTC.
+    // Às 00:10:00 UTC (600s após o fim da carência), uma cópia com Age=1200s
+    // representa 2026-12-02 23:50:00 UTC (ainda aberto!).
+    let now = unix_utc(2026, 12, 3, 0, 10, 0);
+    let dec = m(2026, 12);
+    let nov = m(2026, 11);
+    let g_nov = make_remote_game("nov", "2026.11.30", "JogadorA", "Oponente1", now - 200_000);
+
+    let src = ArchiveScriptSource::new(
+        vec![nov, dec],
+        vec![
+            (
+                dec,
+                vec![Ok(MonthArchive {
+                    games: vec![],
+                    stale_age: None,
+                })],
+            ),
+            (
+                nov,
+                vec![
+                    Ok(MonthArchive {
+                        games: vec![g_nov.clone()],
+                        stale_age: Some(Duration::from_secs(1200)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_nov.clone()],
+                        stale_age: Some(Duration::from_secs(1202)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_nov.clone()],
+                        stale_age: Some(Duration::from_secs(1206)),
+                    }),
+                    Ok(MonthArchive {
+                        games: vec![g_nov],
+                        stale_age: Some(Duration::from_secs(1212)),
+                    }),
+                ],
+            ),
+        ],
+    );
+
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |_| true,
+    )
+    .unwrap();
+
+    assert_eq!(report.stale_secs, Some(1200));
+    assert!(!store.synced_months("JogadorA").unwrap().contains("2026-11"));
+}
+
+#[test]
+fn old_month_with_stale_copy_does_not_wait_marks_synced_and_keeps_stale_secs_none() {
+    let store = Store::open_in_memory().unwrap();
+    let _svc = setup_service(&store, "JogadorA");
+    let now = unix_utc(2026, 12, 20, 12, 0, 0);
+    let dec = m(2026, 12);
+    let oct = m(2026, 10);
+    let g_oct = make_remote_game(
+        "oct",
+        "2026.10.15",
+        "JogadorA",
+        "Oponente1",
+        now - 5_000_000,
+    );
+
+    let src = ArchiveScriptSource::new(
+        vec![oct, dec],
+        vec![
+            (
+                dec,
+                vec![Ok(MonthArchive {
+                    games: vec![],
+                    stale_age: None,
+                })],
+            ),
+            (
+                oct,
+                vec![Ok(MonthArchive {
+                    games: vec![g_oct],
+                    stale_age: Some(Duration::from_secs(3600)),
+                })],
+            ),
+        ],
+    );
+
+    let mut sleeps = Vec::new();
+    let report = sync_with_sleep_hook(
+        &src,
+        &store,
+        "JogadorA",
+        SyncRange::Recent,
+        now,
+        &AtomicBool::new(false),
+        |_| {},
+        |d| {
+            sleeps.push(d);
+            true
+        },
+    )
+    .unwrap();
+
+    assert!(sleeps.is_empty());
+    assert_eq!(report.stale_secs, None);
+    assert!(store.synced_months("JogadorA").unwrap().contains("2026-10"));
 }

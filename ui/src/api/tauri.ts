@@ -89,7 +89,7 @@ export interface ImportReport {
 
 export type SyncRange = "recent" | "full";
 
-export type DashboardRange = "30d" | "90d" | "all";
+export type DashboardRange = "7d" | "30d" | "90d" | "all";
 
 export interface AccuracyPoint {
   game_id: number;
@@ -156,6 +156,7 @@ export interface SyncReport {
   months_done: number;
   months_total: number;
   interrupted: Interruption | null;
+  stale_secs: number | null;
 }
 
 export interface ReviewPayload {

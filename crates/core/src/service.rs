@@ -67,6 +67,8 @@ pub enum UserResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DashboardRange {
+    #[serde(rename = "7d")]
+    Days7,
     #[serde(rename = "30d")]
     Days30,
     #[serde(rename = "90d")]
@@ -403,6 +405,7 @@ impl<'a> AppService<'a> {
         let full_sync_complete =
             self.store.get_setting("full_sync_user")?.as_deref() == Some(user_lower.as_str());
         let cutoff = match range {
+            DashboardRange::Days7 => Some(civil_date_from_unix(now - 6 * 86_400)),
             DashboardRange::Days30 => Some(civil_date_from_unix(now - 29 * 86_400)),
             DashboardRange::Days90 => Some(civil_date_from_unix(now - 89 * 86_400)),
             DashboardRange::All => None,
