@@ -173,6 +173,7 @@ pub struct SyncReport {
     pub months_done: usize,
     pub months_total: usize,
     pub interrupted: Option<Interruption>,
+    pub stale_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +301,7 @@ pub fn sync_with_sleep_hook(
         months_done: 0,
         months_total: 0,
         interrupted: Some(Interruption::Cancelled),
+        stale_secs: None,
     };
 
     if cancel.load(Ordering::Relaxed) {
@@ -340,7 +342,11 @@ pub fn sync_with_sleep_hook(
         months_done: 0,
         months_total: target_months.len(),
         interrupted: None,
+        stale_secs: None,
     };
+
+    const STALE_RETRY_WAITS_SECS: [u64; 3] = [2, 4, 6];
+    let mut stale_retry_idx = 0usize;
 
     for month in target_months {
         if cancel.load(Ordering::Relaxed) {
@@ -355,9 +361,9 @@ pub fn sync_with_sleep_hook(
             new_games: report.new_games,
         });
 
-        let remote_games =
-            match retry_with_backoff(cancel, &mut on_sleep, || source.games(user, month)) {
-                RetryOutcome::Ok(games) => games,
+        let mut best =
+            match retry_with_backoff(cancel, &mut on_sleep, || source.archive(user, month)) {
+                RetryOutcome::Ok(archive) => archive,
                 RetryOutcome::Cancelled => {
                     report.interrupted = Some(Interruption::Cancelled);
                     return Ok(report);
@@ -373,8 +379,29 @@ pub fn sync_with_sleep_hook(
                 }
             };
 
+        let mut cancelled_during_stale_wait = false;
+        while is_relevant_stale(month, &best, now) && stale_retry_idx < STALE_RETRY_WAITS_SECS.len()
+        {
+            let wait = Duration::from_secs(STALE_RETRY_WAITS_SECS[stale_retry_idx]);
+            if cancel.load(Ordering::Relaxed) || !on_sleep(wait) || cancel.load(Ordering::Relaxed) {
+                cancelled_during_stale_wait = true;
+                break;
+            }
+            stale_retry_idx += 1;
+            match source.archive(user, month) {
+                Ok(candidate) => {
+                    let is_newer =
+                        candidate.stale_age.is_none() || candidate.stale_age < best.stale_age;
+                    if is_newer && candidate.games.len() >= best.games.len() {
+                        best = candidate;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
         let mut prepared: Vec<(String, Headers, String)> = Vec::new();
-        for remote in remote_games {
+        for remote in best.games {
             if !remote.rules.eq_ignore_ascii_case("chess") {
                 report.skipped_variants += 1;
                 continue;
@@ -412,7 +439,11 @@ pub fn sync_with_sleep_hook(
             }
         }
 
-        let closed_at = month.is_closed(now).then_some(now);
+        let used_age = best
+            .stale_age
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or(0);
+        let closed_at = month.is_closed(now.saturating_sub(used_age)).then_some(now);
         let new_in_month =
             match store.save_month_games(user, &month.to_string(), closed_at, &prepared) {
                 Ok(n) => n,
@@ -429,15 +460,39 @@ pub fn sync_with_sleep_hook(
         report.new_games += new_in_month;
         report.months_done += 1;
 
+        if month_stale_still_open(month, best.stale_age, now) {
+            if let Some(age) = best.stale_age {
+                let secs = age.as_secs();
+                report.stale_secs = Some(report.stale_secs.map_or(secs, |prev| prev.max(secs)));
+            }
+        }
+
         on_progress(SyncProgress {
             month,
             done: report.months_done,
             total: report.months_total,
             new_games: report.new_games,
         });
+
+        if cancelled_during_stale_wait {
+            report.interrupted = Some(Interruption::Cancelled);
+            return Ok(report);
+        }
     }
 
     Ok(report)
+}
+
+fn month_stale_still_open(month: Month, stale_age: Option<Duration>, now: i64) -> bool {
+    let Some(age) = stale_age else {
+        return false;
+    };
+    let age_secs = i64::try_from(age.as_secs()).unwrap_or(i64::MAX);
+    !month.is_closed(now.saturating_sub(age_secs))
+}
+
+fn is_relevant_stale(month: Month, archive: &MonthArchive, now: i64) -> bool {
+    month_stale_still_open(month, archive.stale_age, now)
 }
 
 enum RetryOutcome<T> {
