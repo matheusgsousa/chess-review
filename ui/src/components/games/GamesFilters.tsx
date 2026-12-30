@@ -1,4 +1,5 @@
 import type { FilterAvailability, GamesFilterState } from "../../lib/games";
+import { PERIOD_OPTIONS } from "../../lib/period";
 import { Icon } from "../ui/Icon";
 import { Segmented } from "../ui/Segmented";
 
@@ -24,6 +25,12 @@ export function GamesFilters({ value, availability, onChange }: Props) {
           onChange={(e) => set("query", e.target.value)}
         />
       </label>
+      <Segmented
+        label="Período"
+        value={value.period}
+        onChange={(v) => set("period", v)}
+        options={PERIOD_OPTIONS}
+      />
       <Segmented
         label="Cor"
         value={value.color}

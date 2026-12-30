@@ -32,6 +32,8 @@ function row(overrides: Partial<GameRow> = {}): GameRow {
 }
 
 describe("lib/games", () => {
+  const fixedNow = new Date("2026-12-20T12:00:00Z");
+
   it("combina filtros de cor, resultado e status", () => {
     const games = [
       row({ id: 1, user_color: "White", user_result: "win", analysis: { status: "complete", accuracy_white: 90, accuracy_black: 80 } }),
@@ -40,11 +42,28 @@ describe("lib/games", () => {
       row({ id: 4, user_color: null, user_result: null, analysis: { status: "unsupported" }, ply_count: null }),
     ];
 
-    expect(filterGames(games, defaultGamesFilters).map((g) => g.id)).toEqual([1, 2, 3, 4]);
-    expect(filterGames(games, { ...defaultGamesFilters, color: "black" }).map((g) => g.id)).toEqual([2, 3]);
-    expect(filterGames(games, { ...defaultGamesFilters, result: "draw" }).map((g) => g.id)).toEqual([3]);
-    expect(filterGames(games, { ...defaultGamesFilters, status: "pending" }).map((g) => g.id)).toEqual([2, 3, 4]);
-    expect(filterGames(games, { ...defaultGamesFilters, color: "black", status: "pending" }).map((g) => g.id)).toEqual([2, 3]);
+    expect(filterGames(games, defaultGamesFilters, fixedNow).map((g) => g.id)).toEqual([1, 2, 3, 4]);
+    expect(filterGames(games, { ...defaultGamesFilters, color: "black" }, fixedNow).map((g) => g.id)).toEqual([2, 3]);
+    expect(filterGames(games, { ...defaultGamesFilters, result: "draw" }, fixedNow).map((g) => g.id)).toEqual([3]);
+    expect(filterGames(games, { ...defaultGamesFilters, status: "pending" }, fixedNow).map((g) => g.id)).toEqual([2, 3, 4]);
+    expect(filterGames(games, { ...defaultGamesFilters, color: "black", status: "pending" }, fixedNow).map((g) => g.id)).toEqual([2, 3]);
+  });
+
+  it("filtra por período UTC, exclui datas inválidas fora de Tudo e reflete no lote", () => {
+    const games = [
+      row({ id: 1, date: "2026.12.14", analysis: { status: "none" } }),
+      row({ id: 2, date: "2026.12.13", analysis: { status: "none" } }),
+      row({ id: 3, date: "2026.11.21", analysis: { status: "none" } }),
+      row({ id: 4, date: "????.??.??", analysis: { status: "none" } }),
+      row({ id: 5, date: null, analysis: { status: "none" } }),
+    ];
+
+    const filtered7d = filterGames(games, defaultGamesFilters, fixedNow);
+    expect(filtered7d.map((g) => g.id)).toEqual([1]);
+    expect(pendingBatchGames(filtered7d).map((g) => g.id)).toEqual([1]);
+
+    expect(filterGames(games, { ...defaultGamesFilters, period: "30d" }, fixedNow).map((g) => g.id)).toEqual([1, 2, 3]);
+    expect(filterGames(games, { ...defaultGamesFilters, period: "all" }, fixedNow).map((g) => g.id)).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("busca sem diferenciar maiúsculas nem acentos e ignora o nome do usuário nas partidas dele", () => {
@@ -53,13 +72,13 @@ describe("lib/games", () => {
       row({ id: 2, white: "Outro1", black: "Outro2", user_color: null, opening: null }),
     ];
 
-    expect(filterGames(games, { ...defaultGamesFilters, query: "jose" }).map((g) => g.id)).toEqual([1]);
-    expect(filterGames(games, { ...defaultGamesFilters, query: "sicilian" }).map((g) => g.id)).toEqual([1]);
-    expect(filterGames(games, { ...defaultGamesFilters, query: "b20" }).map((g) => g.id)).toEqual([1]);
+    expect(filterGames(games, { ...defaultGamesFilters, query: "jose" }, fixedNow).map((g) => g.id)).toEqual([1]);
+    expect(filterGames(games, { ...defaultGamesFilters, query: "sicilian" }, fixedNow).map((g) => g.id)).toEqual([1]);
+    expect(filterGames(games, { ...defaultGamesFilters, query: "b20" }, fixedNow).map((g) => g.id)).toEqual([1]);
     // Nome do próprio usuário não casa na partida em que ele jogou
-    expect(filterGames(games, { ...defaultGamesFilters, query: "jogadora" })).toEqual([]);
+    expect(filterGames(games, { ...defaultGamesFilters, query: "jogadora" }, fixedNow)).toEqual([]);
     // Na partida sem o usuário, ambos os nomes contam
-    expect(filterGames(games, { ...defaultGamesFilters, query: "outro2" }).map((g) => g.id)).toEqual([2]);
+    expect(filterGames(games, { ...defaultGamesFilters, query: "outro2" }, fixedNow).map((g) => g.id)).toEqual([2]);
   });
 
   it("desabilita cor e resultado com motivo quando não há partidas aplicáveis", () => {
